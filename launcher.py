@@ -59,7 +59,14 @@ def main(argv: list[str] | None = None) -> int:
                                cwd=str(ROOT), env=bootstrap.child_env())
 
     if opts["check"]:
-        ok, _ = bootstrap.check_current(verbose=True)
+        # 检查启动器实际会使用的解释器（优先项目 .venv），而非当前终端解释器
+        target = bootstrap.prepare_interpreter(base_python=opts["python"], auto_install=False, verbose=False)
+        if target is None:
+            bootstrap.check_current(verbose=True)
+            return 1
+        ok, detail = bootstrap.check_in_python(target)
+        print(f"[Timerliner] 解释器：{target}")
+        print(f"[Timerliner] 依赖检查{'通过' if ok else '未通过'}：{detail}")
         return 0 if ok else 1
 
     if not forward:
