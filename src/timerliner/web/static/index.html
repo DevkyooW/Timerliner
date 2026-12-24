@@ -3,11 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>otio-bridge 控制台</title>
+  <title>Timerliner 控制台</title>
+  <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
   <script>
     (function () {
       try {
-        var stored = localStorage.getItem('ob-theme');
+        var stored = localStorage.getItem('timerliner-theme');
         var theme = stored || (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
         document.documentElement.setAttribute('data-theme', theme);
       } catch (e) { /* ignore */ }
@@ -18,9 +19,9 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="logo" aria-hidden="true">OB</div>
+      <img class="logo" src="/static/logo.svg" alt="Timerliner" width="38" height="38">
       <div>
-        <h1>otio-bridge <span class="ver">控制台</span></h1>
+        <h1>Timerliner <span class="ver">控制台</span></h1>
         <p class="sub">时间线格式互转 · FCPXML / XML / DRT / DRP / EDL / AAF / JYPACK / OTIO</p>
       </div>
     </div>
@@ -36,7 +37,6 @@
 
   <div id="offline-banner" class="banner hidden">
     <span id="offline-text">服务已关闭或未连接。</span>
-    <span class="banner-cmd">终端运行：<code>python -m otio_bridge ui</code></span>
     <button id="btn-reconnect" class="btn btn-ghost btn-mini" type="button">重新连接</button>
   </div>
 

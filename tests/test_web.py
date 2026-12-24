@@ -12,8 +12,8 @@ from pathlib import Path
 import pytest
 import requests
 
-from otio_bridge.formats import write_timeline
-from otio_bridge.web.server import build_command, build_task_spec
+from timerliner.formats import write_timeline
+from timerliner.web.server import build_command, build_task_spec
 
 from .sample import make_sample_timeline
 
@@ -36,7 +36,7 @@ class UIServer:
         self.log_path = tmp_path / "ui-server.log"
         self._log = open(self.log_path, "wb")
         self.proc = subprocess.Popen(
-            [sys.executable, "-m", "otio_bridge.web", "--host", "127.0.0.1",
+            [sys.executable, "-m", "timerliner.web", "--host", "127.0.0.1",
              "--port", str(self.port), "--data-dir", str(self.data_dir), "--no-browser"],
             cwd=str(ROOT), stdout=self._log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
         )
@@ -181,7 +181,7 @@ def test_web_ui_e2e(tmp_path):
 
         # 静态页面
         r = requests.get(srv.base + "/", timeout=5)
-        assert r.status_code == 200 and "otio-bridge" in r.text and "任务列表" in r.text
+        assert r.status_code == 200 and "Timerliner" in r.text and "任务列表" in r.text
         r = requests.get(srv.base + "/static/app.js", timeout=5)
         assert r.status_code == 200 and "doRestart" in r.text
         r = requests.get(srv.base + "/static/style.css", timeout=5)
@@ -304,7 +304,7 @@ def test_web_ui_e2e(tmp_path):
 
 def test_static_ui_target_format_and_xml_only_preview():
     """UI：直接选目标格式（无 OTIO 模式滑块）；仅 XML 输入才显示来源选择并预览。"""
-    static = ROOT / "otio_bridge" / "web" / "static"
+    static = ROOT / "src" / "timerliner" / "web" / "static"
     html = (static / "index.html").read_text(encoding="utf-8")
     js = (static / "app.js").read_text(encoding="utf-8")
     assert 'id="f-mode"' not in html and "转换模式" not in html
@@ -320,10 +320,10 @@ def test_static_ui_target_format_and_xml_only_preview():
 
 def test_media_relink_modal_and_plan_api_present():
     """素材链接弹窗与 /api/media/plan 接口的静态检查。"""
-    static = ROOT / "otio_bridge" / "web" / "static"
+    static = ROOT / "src" / "timerliner" / "web" / "static"
     html = (static / "index.html").read_text(encoding="utf-8")
     js = (static / "app.js").read_text(encoding="utf-8")
-    server_py = (ROOT / "otio_bridge" / "web" / "server.py").read_text(encoding="utf-8")
+    server_py = (ROOT / "src" / "timerliner" / "web" / "server.py").read_text(encoding="utf-8")
     assert 'id="relink-modal"' in html and 'id="relink-continue"' in html and 'id="relink-add-dir"' in html
     assert "/api/media/plan" in js and "prepareMediaPack" in js and "mediaMap" in js
     assert "relinkDirs" in js and "手动选择文件" in js
@@ -333,10 +333,10 @@ def test_media_relink_modal_and_plan_api_present():
 
 def test_native_picker_fills_input_target():
     """原生选择器返回后必须把路径回填到对应输入框（含文件夹 / 文件）。"""
-    js = (ROOT / "otio_bridge" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+    js = (ROOT / "src" / "timerliner" / "web" / "static" / "app.js").read_text(encoding="utf-8")
     assert "browse.target = targetId;" in js
     assert "setTargetValue(r.path, targetId);" in js
     # 输入框同时有「选择文件」「选文件夹」两个入口（DRA / 剪映草稿是文件夹，DRP / DRT 是文件）
-    html = (ROOT / "otio_bridge" / "web" / "static" / "index.html").read_text(encoding="utf-8")
+    html = (ROOT / "src" / "timerliner" / "web" / "static" / "index.html").read_text(encoding="utf-8")
     assert 'data-browse="file" data-target="f-input"' in html
     assert 'data-browse="dir" data-target="f-input"' in html

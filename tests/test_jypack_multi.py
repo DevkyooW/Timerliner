@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from otio_bridge.cli import main
-from otio_bridge.formats import jianying
-from otio_bridge.web.server import build_command, build_task_spec, pick_path
+from timerliner.cli import main
+from timerliner.formats import jianying
+from timerliner.web.server import build_command, build_task_spec, pick_path
 
 
 def _draft(name: str, media_rel: str, mat_id: str) -> dict:
@@ -173,7 +173,7 @@ def test_pick_path_stub(monkeypatch):
 
 def test_static_ui_native_picker_and_jypack_panel():
     root = Path(__file__).resolve().parents[1]
-    static = root / "otio_bridge" / "web" / "static"
+    static = root / "src" / "timerliner" / "web" / "static"
     html = (static / "index.html").read_text(encoding="utf-8")
     js = (static / "app.js").read_text(encoding="utf-8")
     assert 'id="wrap-jypack"' in html and 'id="jp-media"' in html

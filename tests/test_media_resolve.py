@@ -8,13 +8,13 @@ from pathlib import Path
 import pytest
 import opentimelineio as otio
 
-from otio_bridge.formats import read_timeline, write_timeline
-from otio_bridge.formats.base import Options
-from otio_bridge.media_resolve import (
+from timerliner.formats import read_timeline, write_timeline
+from timerliner.formats.base import Options
+from timerliner.media_resolve import (
     collect_media, plan_for_input, plan_media_for_timeline, relink_timeline,
     apply_media_map, score_candidate,
 )
-from otio_bridge.otio_utils import new_clip, new_track, set_timeline_rate
+from timerliner.otio_utils import new_clip, new_track, set_timeline_rate
 
 
 def _tl_with(url: str, name: str = "A.mp4", frames: int = 50, fps: float = 25):
@@ -184,7 +184,7 @@ def test_dra_archive_copies_media_and_points_to_mediafiles(tmp_path):
 # ---------------------------------------------------------------- Web 任务参数
 
 def test_task_spec_media_pack_options(tmp_path):
-    from otio_bridge.web.server import build_task_spec, build_command
+    from timerliner.web.server import build_task_spec, build_command
 
     sample = Path(__file__).resolve().parent / "fixtures" / "sample_timeline.fcpxml"
     src = tmp_path / "sample.otio"

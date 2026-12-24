@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from otio_bridge.web import server as web_server
+from timerliner.web import server as web_server
 
 nt_only = pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell WinForms 选择器")
 

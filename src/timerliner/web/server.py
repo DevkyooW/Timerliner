@@ -1,4 +1,4 @@
-"""otio-bridge Web 控制台后端。
+"""Timerliner Web 控制台后端。
 
 - 本地 HTTP 服务（默认 127.0.0.1:8790），无鉴权，仅建议本机使用
 - 任务队列：后台线程串行执行转换/检查/解包子进程，任务持久化到 data-dir/tasks.json
@@ -32,7 +32,7 @@ from ..formats.base import Options
 from ..formats.detect import detect_file
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 FINISHED_STATUSES = ("succeeded", "failed", "cancelled", "interrupted")
 MAX_LOG_CHARS = 200_000
 TASK_KINDS = ("convert", "inspect", "extract")
@@ -302,9 +302,9 @@ def build_task_spec(payload: dict) -> dict:
 
 
 def build_command(spec: dict) -> list[str]:
-    """把 spec 变成 otio-bridge CLI 子进程命令。"""
+    """把 spec 变成 Timerliner CLI 子进程命令。"""
     o = spec.get("options") or {}
-    base = [sys.executable, "-m", "otio_bridge"]
+    base = [sys.executable, "-m", "timerliner"]
     common: list[str] = []
     if o.get("fps") is not None:
         common += ["--fps", str(o["fps"])]
@@ -377,7 +377,7 @@ class TaskManager:
         self._procs: dict[str, subprocess.Popen] = {}
         self._stopping = False
         self._load()
-        self._worker = threading.Thread(target=self._loop, daemon=True, name="otio-bridge-worker")
+        self._worker = threading.Thread(target=self._loop, daemon=True, name="timerliner-worker")
         self._worker.start()
 
     # ---- 持久化 ----
@@ -495,7 +495,7 @@ class TaskManager:
                 task["error"] = "用户取消"
                 task["finished_at"] = time.time()
                 proc = self._procs.get(task_id)
-                self._append_log(task_id, "[otio-bridge-ui] 收到取消请求，正在终止子进程…")
+                self._append_log(task_id, "[timerliner-ui] 收到取消请求，正在终止子进程…")
                 self._save()
                 if proc is not None:
                     self._terminate(proc)
@@ -564,7 +564,7 @@ class TaskManager:
         env["PYTHONIOENCODING"] = "utf-8"
         existing = env.get("PYTHONPATH", "")
         parts = [p for p in existing.split(os.pathsep) if p]
-        root = str(PROJECT_ROOT)
+        root = str(PROJECT_ROOT / "src")
         if root not in parts:
             env["PYTHONPATH"] = root + (os.pathsep + existing if existing else "")
         return env
@@ -620,7 +620,7 @@ class TaskManager:
                 self._execute(task_id)
             except Exception as exc:  # noqa: BLE001
                 traceback.print_exc()
-                self._append_log(task_id, f"[otio-bridge-ui] 内部错误: {exc}")
+                self._append_log(task_id, f"[timerliner-ui] 内部错误: {exc}")
                 self._finish(task_id, "failed", error=f"内部错误: {exc}")
 
     def _execute(self, task_id: str):
@@ -873,7 +873,7 @@ def _pick_with_powershell(mode: str, start: str, title: str) -> str | None:
     env = os.environ.copy()
     env["OB_PICK_TITLE"] = title or ("选择文件夹" if mode == "dir" else "选择文件")
     env["OB_PICK_START"] = start or ""
-    tmp_dir = tempfile.mkdtemp(prefix="otio_bridge_pick_")
+    tmp_dir = tempfile.mkdtemp(prefix="timerliner_pick_")
     result_file = os.path.join(tmp_dir, "result.txt")
     env["OB_PICK_OUT"] = result_file
     kw = dict(capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -1006,13 +1006,13 @@ class WebApp:
         self.restarting = False
 
     def spawn_successor(self) -> int:
-        cmd = [sys.executable, "-m", "otio_bridge.web",
+        cmd = [sys.executable, "-m", "timerliner.web",
                "--host", self.host, "--port", str(self.port),
                "--data-dir", str(self.data_dir), "--no-browser"]
         env = os.environ.copy()
         env["PYTHONUTF8"] = "1"
         parts = [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]
-        root = str(PROJECT_ROOT)
+        root = str(PROJECT_ROOT / "src")
         if root not in parts:
             env["PYTHONPATH"] = root + (os.pathsep + env.get("PYTHONPATH", "") if env.get("PYTHONPATH") else "")
         kwargs: dict = dict(cwd=str(self.cwd), env=env, stdin=subprocess.DEVNULL,
@@ -1034,7 +1034,7 @@ class WebApp:
             time.sleep(0.1)
             server.shutdown()
 
-        threading.Thread(target=_stop, daemon=True, name="otio-bridge-stop").start()
+        threading.Thread(target=_stop, daemon=True, name="timerliner-stop").start()
 
 
 class HttpServer(ThreadingHTTPServer):
@@ -1047,7 +1047,7 @@ class HttpServer(ThreadingHTTPServer):
 
 
 class RequestHandler(BaseHTTPRequestHandler):
-    server_version = "otio-bridge-ui/" + __version__
+    server_version = "timerliner-ui/" + __version__
     protocol_version = "HTTP/1.1"
 
     # ---- 基础 ----
@@ -1410,11 +1410,11 @@ class RequestHandler(BaseHTTPRequestHandler):
 
 
 # ---------------------------------------------------------------------------
-# 启动 / 停止 / 后台运行（供 start_ui.bat / stop_ui.bat 调用）
+# 启动 / 停止 / 后台运行（供 scripts/start.bat / scripts/stop.bat 调用）
 # ---------------------------------------------------------------------------
 
 def resolve_data_dir(data_dir: str | None) -> Path:
-    return (Path(data_dir).expanduser() if data_dir else Path.home() / ".otio_bridge_ui").resolve()
+    return (Path(data_dir).expanduser() if data_dir else Path.home() / ".timerliner_ui").resolve()
 
 
 def _pid_file(data_path: Path) -> Path:
@@ -1502,11 +1502,11 @@ def _spawn_detached(host: str, port: int, data_dir: Path, log_path: Path) -> sub
     env = os.environ.copy()
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
-    root = str(PROJECT_ROOT)
+    root = str(PROJECT_ROOT / "src")
     parts = [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]
     if root not in parts:
         env["PYTHONPATH"] = root + (os.pathsep + env.get("PYTHONPATH", "") if env.get("PYTHONPATH") else "")
-    cmd = [sys.executable, "-m", "otio_bridge.web", "--host", host, "--port", str(port),
+    cmd = [sys.executable, "-m", "timerliner.web", "--host", host, "--port", str(port),
            "--data-dir", str(data_dir), "--no-browser"]
     kwargs: dict = dict(cwd=str(PROJECT_ROOT), env=env, stdin=subprocess.DEVNULL, close_fds=True)
     log = open(log_path, "ab")
@@ -1539,7 +1539,7 @@ def cmd_detach(host: str, port: int, data_dir: str | None, open_browser: bool) -
     base = _base_url(host, port)
     health = _health_of(base)
     if health:
-        print(f"otio-bridge UI 已在运行: {base}  PID {health.get('pid')}")
+        print(f"Timerliner UI 已在运行: {base}  PID {health.get('pid')}")
         if open_browser:
             try:
                 webbrowser.open(base)
@@ -1568,14 +1568,14 @@ def cmd_detach(host: str, port: int, data_dir: str | None, open_browser: bool) -
         except Exception:
             pass
         return 1
-    print(f"otio-bridge UI 已启动: {base}  PID {started.get('pid')}")
+    print(f"Timerliner UI 已启动: {base}  PID {started.get('pid')}")
     print(f"  数据目录: {data_path}    日志: {log_path}")
     if os.name == "nt":
-        print("  停止服务: 双击 stop_ui.bat，或在页面右上角点「关闭服务」")
+        print("  停止服务: 双击 scripts/stop.bat，或在页面右上角点「关闭服务」")
     elif sys.platform == "darwin":
-        print("  停止服务: 双击 stop_ui.command，或在页面右上角点「关闭服务」")
+        print("  停止服务: 双击 scripts/stop.command，或在页面右上角点「关闭服务」")
     else:
-        print("  停止服务: python -m otio_bridge ui --stop，或在页面右上角点「关闭服务」")
+        print("  停止服务: python -m timerliner ui --stop，或在页面右上角点「关闭服务」")
     if open_browser:
         try:
             webbrowser.open(base)
@@ -1600,7 +1600,7 @@ def cmd_stop(host: str, port: int, data_dir: str | None) -> int:
             _kill_pid(pid)
             print(f"服务无响应，已按 pid 文件结束进程 {pid}")
         else:
-            print("otio-bridge UI 未在运行")
+            print("Timerliner UI 未在运行")
         try:
             _pid_file(data_path).unlink()
         except OSError:
@@ -1628,7 +1628,7 @@ def cmd_stop(host: str, port: int, data_dir: str | None) -> int:
         _pid_file(data_path).unlink()
     except OSError:
         pass
-    print(f"otio-bridge UI 已停止（PID {pid}，{base}）")
+    print(f"Timerliner UI 已停止（PID {pid}，{base}）")
     return 0
 
 
@@ -1687,7 +1687,7 @@ def run_server(host: str = "127.0.0.1", port: int = 8790, data_dir: str | None =
     url_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
     url = f"http://{url_host}:{app.port}/"
     _write_pid_file(data_path, host, app.port, url)
-    print(f"otio-bridge UI 已启动: {url}")
+    print(f"Timerliner UI 已启动: {url}")
     print(f"  PID: {os.getpid()}   数据目录: {data_path}")
     print("  关闭服务: 页面右上角「关闭服务」或 Ctrl+C")
     if host not in ("127.0.0.1", "localhost", "::1"):
@@ -1712,13 +1712,13 @@ def run_server(host: str = "127.0.0.1", port: int = 8790, data_dir: str | None =
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="otio_bridge.web", description="otio-bridge Web 控制台")
+    ap = argparse.ArgumentParser(prog="timerliner.web", description="Timerliner Web 控制台")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8790)
-    ap.add_argument("--data-dir", default=None, help="任务持久化目录（默认 ~/.otio_bridge_ui）")
+    ap.add_argument("--data-dir", default=None, help="任务持久化目录（默认 ~/.timerliner_ui）")
     ap.add_argument("--no-browser", action="store_true", help="启动后不自动打开浏览器")
     ap.add_argument("--detach", action="store_true", help="后台启动并等待就绪（已运行则不重复启动）")
-    ap.add_argument("--stop", action="store_true", help="停止正在运行的 otio-bridge UI 服务")
+    ap.add_argument("--stop", action="store_true", help="停止正在运行的 Timerliner UI 服务")
     ap.add_argument("--status", action="store_true", help="查看服务是否在运行")
     args = ap.parse_args(argv)
     try:

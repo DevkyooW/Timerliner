@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 import opentimelineio as otio
 
-from otio_bridge.formats import read_timeline, write_timeline
-from otio_bridge.formats.base import Options
-from otio_bridge.otio_utils import new_clip, new_gap, new_track, set_timeline_rate
+from timerliner.formats import read_timeline, write_timeline
+from timerliner.formats.base import Options
+from timerliner.otio_utils import new_clip, new_gap, new_track, set_timeline_rate
 
 XMEML_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE xmeml>
@@ -137,7 +137,7 @@ def test_resolve_negative_start_end_reconstructed(tmp_path):
 
 def test_variable_speed_not_misread_as_constant(tmp_path):
     """Resolve Time Remap 的 variablespeed=1 是变速曲线标志，不能把 96.8749 读成 0.01。"""
-    from otio_bridge.otio_utils import effect_speed_curve
+    from timerliner.otio_utils import effect_speed_curve
 
     tl = read_timeline(_write_xmeml(tmp_path), None, Options())
     track = tl.tracks[0]

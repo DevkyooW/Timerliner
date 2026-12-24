@@ -3,9 +3,9 @@ import xml.etree.ElementTree as ET
 
 import opentimelineio as otio
 
-from otio_bridge.formats import read_timeline, write_timeline
-from otio_bridge.formats.base import Options
-from otio_bridge.formats.detect import detect_file
+from timerliner.formats import read_timeline, write_timeline
+from timerliner.formats.base import Options
+from timerliner.formats.detect import detect_file
 
 HEAD = '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n<xmeml version="{v}">\n'
 TAIL = "</xmeml>\n"
@@ -326,7 +326,7 @@ def test_speed_inferred_from_in_out_ratio(tmp_path):
 
 def test_variable_speed_ramp_is_preserved_as_curve(tmp_path):
     """speed 参数带关键帧的变速曲线：保留为曲线效果（不产生常量变速），写回 xmeml 原样输出。"""
-    from otio_bridge.otio_utils import effect_speed_curve
+    from timerliner.otio_utils import effect_speed_curve
 
     p = tmp_path / "var.xml"
     p.write_text(VARIABLE_SPEED_XML, encoding="utf-8")

@@ -2,9 +2,9 @@ import json
 import zipfile
 from pathlib import Path
 
-from otio_bridge.formats import read_timeline, write_timeline
-from otio_bridge.formats.base import Options
-from otio_bridge.otio_utils import timeline_rate
+from timerliner.formats import read_timeline, write_timeline
+from timerliner.formats.base import Options
+from timerliner.otio_utils import timeline_rate
 
 MINIMAL = {
     "OTIO_SCHEMA": "Timeline.1",
@@ -142,7 +142,7 @@ def test_otioz_drops_foreign_transitions_for_jianying(tmp_path):
     转场不占时间线时长，两个片段保持首尾相接。
     """
     import opentimelineio as otio
-    from otio_bridge.otio_utils import new_clip, new_track, set_timeline_rate
+    from timerliner.otio_utils import new_clip, new_track, set_timeline_rate
 
     tl = otio.schema.Timeline(name="转场测试")
     set_timeline_rate(tl, 24)
@@ -184,7 +184,7 @@ def test_otioz_drops_foreign_transitions_for_jianying(tmp_path):
 def test_otioz_keeps_native_jianying_transition(tmp_path):
     """剪映自己导出的转场（带 metadata.jianying）在合法时保留，偏移不对则丢弃。"""
     import opentimelineio as otio
-    from otio_bridge.otio_utils import new_clip, new_track, set_timeline_rate
+    from timerliner.otio_utils import new_clip, new_track, set_timeline_rate
 
     tl = otio.schema.Timeline(name="原生转场")
     set_timeline_rate(tl, 24)
@@ -268,7 +268,7 @@ def test_otioz_keeps_native_jianying_transition(tmp_path):
 def test_otioz_reuses_material_id_for_same_target(tmp_path):
     """同一 target_url 的多个 Clip 共用一个 material_id（协议：素材复用同一 material_id）。"""
     import opentimelineio as otio
-    from otio_bridge.otio_utils import new_clip, new_track, set_timeline_rate
+    from timerliner.otio_utils import new_clip, new_track, set_timeline_rate
 
     tl = otio.schema.Timeline(name="素材复用")
     set_timeline_rate(tl, 25)
@@ -294,7 +294,7 @@ def test_otioz_reuses_material_id_for_same_target(tmp_path):
 def test_otioz_drops_effects_for_jianying(tmp_path):
     """剪映导入报「不支持effects」：写 .otioz 时移除 effects 字段并把丢弃的变速记到 metadata。"""
     import opentimelineio as otio
-    from otio_bridge.otio_utils import new_clip, new_track, set_timeline_rate
+    from timerliner.otio_utils import new_clip, new_track, set_timeline_rate
 
     tl = otio.schema.Timeline(name="变速测试")
     set_timeline_rate(tl, 25)
@@ -355,7 +355,7 @@ def test_otioz_drops_effects_for_jianying(tmp_path):
 def test_otioz_sanitizes_canvas_version_speed_and_markers(tmp_path):
     """按协议收敛枚举/格式：画布 ratio 枚举、version a.b.c、speed 0.1～100、Stack 标记不可用。"""
     import opentimelineio as otio
-    from otio_bridge.otio_utils import new_clip, new_track, set_timeline_rate
+    from timerliner.otio_utils import new_clip, new_track, set_timeline_rate
 
     tl = otio.schema.Timeline(name="字段清洗")
     set_timeline_rate(tl, 25)
@@ -420,7 +420,7 @@ def _all_rates(obj, out=None):
 def test_otioz_conforms_mixed_rates_to_timeline_rate(tmp_path):
     """混合帧率时间线写 OTIOZ：所有 RationalTime 统一到时间线帧率，秒数不变。"""
     import opentimelineio as otio
-    from otio_bridge.otio_utils import new_clip, new_gap, new_track, set_timeline_rate
+    from timerliner.otio_utils import new_clip, new_gap, new_track, set_timeline_rate
 
     tl = otio.schema.Timeline(name="混合帧率")
     set_timeline_rate(tl, 25)
@@ -452,7 +452,7 @@ def test_otioz_conforms_mixed_rates_to_timeline_rate(tmp_path):
 def test_otioz_fps_option_overrides_timeline_rate(tmp_path):
     """显式 fps 覆盖时间线帧率：按目标帧率重算帧数，秒数保持不变。"""
     import opentimelineio as otio
-    from otio_bridge.otio_utils import new_clip, new_gap, new_track, set_timeline_rate
+    from timerliner.otio_utils import new_clip, new_gap, new_track, set_timeline_rate
 
     tl = otio.schema.Timeline(name="指定帧率")
     set_timeline_rate(tl, 25)
@@ -487,7 +487,7 @@ def test_otioz_fps_option_overrides_timeline_rate(tmp_path):
 def test_otioz_conforms_fractional_rate(tmp_path):
     """29.97 输出：rate 为 30000/1001 的浮点，帧数为整数。"""
     import opentimelineio as otio
-    from otio_bridge.otio_utils import new_clip, new_track, set_timeline_rate
+    from timerliner.otio_utils import new_clip, new_track, set_timeline_rate
 
     tl = otio.schema.Timeline(name="29.97")
     set_timeline_rate(tl, 25)
@@ -512,8 +512,8 @@ def test_otioz_conforms_fractional_rate(tmp_path):
 def test_cli_xml_to_otioz_fps_is_output_rate_not_read_override(tmp_path):
     """30fps XML → OTIOZ --fps 25：按源 30fps 读出（3 秒），再在 25fps 下写 75 帧，秒数不变。"""
     import opentimelineio as otio
-    from otio_bridge.cli import main
-    from otio_bridge.otio_utils import new_clip, new_track, set_timeline_rate
+    from timerliner.cli import main
+    from timerliner.otio_utils import new_clip, new_track, set_timeline_rate
 
     tl = otio.schema.Timeline(name="x30")
     set_timeline_rate(tl, 30)

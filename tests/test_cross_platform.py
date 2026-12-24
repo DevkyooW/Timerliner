@@ -13,9 +13,9 @@ from pathlib import Path
 
 import pytest
 
-from otio_bridge import pathspec as ps
-from otio_bridge.formats import jianying
-from otio_bridge.web import server as web_server
+from timerliner import pathspec as ps
+from timerliner.formats import jianying
+from timerliner.web import server as web_server
 
 nt_only = pytest.mark.skipif(os.name == "nt", reason="只在 POSIX 上成立")
 posix_only = nt_only
@@ -144,7 +144,7 @@ def test_safe_join_stays_inside_root(tmp_path):
 # ---------------------------------------------------------------------------
 
 def test_fcpxml_media_src_for_foreign_paths():
-    from otio_bridge.formats import fcpxml
+    from timerliner.formats import fcpxml
     assert fcpxml._media_src(r"D:\dir\a.mp4") == "file:///D:/dir/a.mp4"
     assert fcpxml._media_src("/Users/me/a.mp4") == "file:///Users/me/a.mp4"
     assert fcpxml._media_src("media/a.mp4") == "media/a.mp4"
@@ -153,8 +153,8 @@ def test_fcpxml_media_src_for_foreign_paths():
 def test_aaf_locator_uri_for_windows_path(tmp_path):
     aaf2 = pytest.importorskip("aaf2")
     import opentimelineio as otio
-    from otio_bridge.formats import write_timeline
-    from otio_bridge.otio_utils import new_clip, new_track, set_timeline_rate
+    from timerliner.formats import write_timeline
+    from timerliner.otio_utils import new_clip, new_track, set_timeline_rate
 
     tl = otio.schema.Timeline(name="t")
     set_timeline_rate(tl, 25)
@@ -186,8 +186,8 @@ def test_xmeml_and_prproj_name_uses_basename(tmp_path):
     import xml.etree.ElementTree as ET
 
     import opentimelineio as otio
-    from otio_bridge.formats import write_timeline
-    from otio_bridge.otio_utils import new_clip, new_track, set_timeline_rate
+    from timerliner.formats import write_timeline
+    from timerliner.otio_utils import new_clip, new_track, set_timeline_rate
 
     tl = otio.schema.Timeline(name="t")
     set_timeline_rate(tl, 25)
@@ -215,9 +215,9 @@ def test_xmeml_and_prproj_name_uses_basename(tmp_path):
 
 def test_otioz_packages_posix_file_url(tmp_path):
     import opentimelineio as otio
-    from otio_bridge.formats import write_timeline
-    from otio_bridge.formats.base import Options
-    from otio_bridge.otio_utils import new_clip, new_track, set_timeline_rate
+    from timerliner.formats import write_timeline
+    from timerliner.formats.base import Options
+    from timerliner.otio_utils import new_clip, new_track, set_timeline_rate
 
     real = tmp_path / "media_src" / "A.mp4"
     real.parent.mkdir(parents=True)
@@ -236,9 +236,9 @@ def test_otioz_packages_posix_file_url(tmp_path):
 def test_otioz_arcname_is_sanitized(tmp_path):
     """源文件名带 Windows 非法字符时，ZIP 条目名不能带反斜杠 / 冒号。"""
     import opentimelineio as otio
-    from otio_bridge.formats import write_timeline
-    from otio_bridge.formats.base import Options
-    from otio_bridge.otio_utils import new_clip, new_track, set_timeline_rate
+    from timerliner.formats import write_timeline
+    from timerliner.formats.base import Options
+    from timerliner.otio_utils import new_clip, new_track, set_timeline_rate
 
     src_dir = tmp_path / "src"
     src_dir.mkdir()
@@ -307,7 +307,7 @@ def test_jypack_zip_name_gbk_fallback(tmp_path):
 # ---------------------------------------------------------------------------
 
 def test_edl_written_with_crlf(tmp_path):
-    from otio_bridge.formats import write_timeline
+    from timerliner.formats import write_timeline
     from .sample import make_sample_timeline
 
     out = tmp_path / "x.edl"
@@ -395,16 +395,16 @@ def test_pick_path_falls_back_to_web_browse(monkeypatch):
 # ---------------------------------------------------------------------------
 
 def test_cli_main_propagates_exit_code(monkeypatch):
-    from otio_bridge import cli
-    from otio_bridge.web import server as srv
+    from timerliner import cli
+    from timerliner.web import server as srv
 
     monkeypatch.setattr(srv, "cmd_status", lambda host, port, data_dir: 7)
     assert cli.main(["ui", "--status"]) == 7
 
 
 def test_cli_main_returns_zero_on_success(monkeypatch):
-    from otio_bridge import cli
-    from otio_bridge.web import server as srv
+    from timerliner import cli
+    from timerliner.web import server as srv
 
     monkeypatch.setattr(srv, "cmd_status", lambda host, port, data_dir: 0)
     assert cli.main(["ui", "--status"]) == 0

@@ -5,11 +5,11 @@ from pathlib import Path
 
 import opentimelineio as otio
 
-from otio_bridge.formats import read_timeline, write_timeline
-from otio_bridge.formats.base import Options
-from otio_bridge.formats.timelines import list_timelines, parse_selection
-from otio_bridge.otio_utils import new_clip, new_gap, new_track, set_timeline_rate
-from otio_bridge.cli import main
+from timerliner.formats import read_timeline, write_timeline
+from timerliner.formats.base import Options
+from timerliner.formats.timelines import list_timelines, parse_selection
+from timerliner.otio_utils import new_clip, new_gap, new_track, set_timeline_rate
+from timerliner.cli import main
 
 FCPXML_TWO = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE fcpxml>

@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from otio_bridge.formats import read_timeline, write_timeline
-from otio_bridge.formats.base import Options
-from otio_bridge.formats.detect import detect_file, detect_xml_text
+from timerliner.formats import read_timeline, write_timeline
+from timerliner.formats.base import Options
+from timerliner.formats.detect import detect_file, detect_xml_text
 
 from .sample import make_sample_timeline
 
@@ -76,7 +76,7 @@ def test_detect_fcpxml_text():
 
 
 def test_detect_file_for_generated_formats(tmp_path):
-    from otio_bridge.formats import jianying
+    from timerliner.formats import jianying
 
     tl = make_sample_timeline()
     p_xml = tmp_path / "davinci.xml"

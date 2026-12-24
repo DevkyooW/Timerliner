@@ -8,9 +8,9 @@ from pathlib import Path
 import opentimelineio as otio
 import pytest
 
-from otio_bridge.formats import detect_format, read_timeline, write_timeline
-from otio_bridge.formats.base import Options
-from otio_bridge.formats.detect import detect_file
+from timerliner.formats import detect_format, read_timeline, write_timeline
+from timerliner.formats.base import Options
+from timerliner.formats.detect import detect_file
 
 from .sample import make_sample_timeline
 
@@ -71,14 +71,14 @@ def test_decrypt_real_sample_if_present():
     if not p.is_dir():
         pytest.skip("本机没有 12月21日 样例草稿")
     assert detect_format(p) == "draft"
-    tls = __import__("otio_bridge.formats.jianying", fromlist=["x"]).list_timelines(p)
+    tls = __import__("timerliner.formats.jianying", fromlist=["x"]).list_timelines(p)
     assert tls and tls[0]["name"]
     tl = read_timeline(p)
     assert len(tl.tracks) >= 1
 
 
 def test_draft_folder_read_and_inspect(tmp_path):
-    from otio_bridge.formats import jianying
+    from timerliner.formats import jianying
 
     d = make_draft_folder(tmp_path)
     assert detect_format(d) == "draft"
@@ -105,7 +105,7 @@ def test_draft_folder_read_and_inspect(tmp_path):
 
 
 def test_draft_folder_to_xml_with_clips(tmp_path):
-    from otio_bridge.cli import main
+    from timerliner.cli import main
 
     d = make_draft_folder(tmp_path)
     out = tmp_path / "out" / "draft.xml"
@@ -122,7 +122,7 @@ def test_sample_draft_folder_cli_if_present(tmp_path):
     if not src.is_dir():
         pytest.skip("本机没有 12月21日 样例草稿")
     out = tmp_path / "t.xml"
-    code = __import__("otio_bridge.cli", fromlist=["main"]).main(["convert", str(src), str(out)])
+    code = __import__("timerliner.cli", fromlist=["main"]).main(["convert", str(src), str(out)])
     assert code == 0 and out.is_file()
 
 
@@ -157,7 +157,7 @@ def test_prproj_roundtrip(tmp_path):
 
 def test_prproj_speed_and_transition(tmp_path):
     tl = otio.schema.Timeline(name="Speed & Trans")
-    from otio_bridge.otio_utils import new_clip, new_track, set_timeline_rate
+    from timerliner.otio_utils import new_clip, new_track, set_timeline_rate
 
     set_timeline_rate(tl, 25)
     tr = new_track("V1", "Video")
@@ -186,7 +186,7 @@ def test_prproj_speed_and_transition(tmp_path):
 
 
 def test_prproj_convert_cli(tmp_path):
-    from otio_bridge.cli import main
+    from timerliner.cli import main
 
     src = tmp_path / "in.fcpxml"
     write_timeline(make_sample_timeline(), src, "fcpxml")

@@ -7,11 +7,11 @@ from pathlib import Path
 import opentimelineio as otio
 import pytest
 
-from otio_bridge.formats import jianying
-from otio_bridge.formats import read_timeline, write_timeline
-from otio_bridge.formats.base import Options
-from otio_bridge.otio_utils import new_clip, new_track, set_timeline_rate, timeline_rate
-from otio_bridge.timecode import format_timecode, parse_timecode
+from timerliner.formats import jianying
+from timerliner.formats import read_timeline, write_timeline
+from timerliner.formats.base import Options
+from timerliner.otio_utils import new_clip, new_track, set_timeline_rate, timeline_rate
+from timerliner.timecode import format_timecode, parse_timecode
 
 from .sample import make_sample_timeline
 
@@ -268,7 +268,7 @@ def test_jypack_extract_and_xml(tmp_path):
     assert len(res["written"]) >= 4
 
     # 生成 XML 时间线
-    from otio_bridge.cli import main
+    from timerliner.cli import main
     xml_out = tmp_path / "demo.xml"
     code = main(["jypack", "xml", str(jp), str(xml_out), "--xml-format", "fcp7xml"])
     assert code == 0

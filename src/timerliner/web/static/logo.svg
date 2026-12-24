@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Timerliner">
+  <defs>
+    <linearGradient id="tl-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0ea5e9"/>
+      <stop offset="0.55" stop-color="#4f6df5"/>
+      <stop offset="1" stop-color="#8b5cf6"/>
+    </linearGradient>
+    <linearGradient id="tl-clip" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.98"/>
+      <stop offset="1" stop-color="#c7f9ff" stop-opacity="0.78"/>
+    </linearGradient>
+    <filter id="tl-glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="1.5" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#tl-bg)"/>
+  <rect x="2.5" y="2.5" width="59" height="59" rx="15.5" fill="none" stroke="#ffffff" stroke-opacity="0.24"/>
+  <!-- 三条时间线轨道 -->
+  <rect x="11" y="17" width="25" height="7" rx="3.5" fill="url(#tl-clip)"/>
+  <rect x="38" y="17" width="15" height="7" rx="3.5" fill="#ffffff" fill-opacity="0.38"/>
+  <rect x="11" y="29" width="13" height="7" rx="3.5" fill="#ffffff" fill-opacity="0.45"/>
+  <rect x="26" y="29" width="27" height="7" rx="3.5" fill="url(#tl-clip)"/>
+  <rect x="11" y="41" width="33" height="7" rx="3.5" fill="url(#tl-clip)"/>
+  <rect x="46" y="41" width="7" height="7" rx="3.5" fill="#ffffff" fill-opacity="0.38"/>
+  <!-- 计时播放头 -->
+  <g filter="url(#tl-glow)">
+    <path d="M35.5 10.5 L41 10.5 L38.25 15 Z" fill="#ffd166"/>
+    <rect x="37.25" y="13.5" width="2" height="40" rx="1" fill="#ffd166"/>
+  </g>
+</svg>

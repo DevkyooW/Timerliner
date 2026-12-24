@@ -1,27 +1,29 @@
-# otio-bridge
+# Timerliner
 
 以 **OpenTimelineIO (OTIO)** 为中枢的时间线格式互转工具：把 FCPXML / Premiere XML / DaVinci XML / FCP7 XML、
 PRPROJ、DRT / DRP / DRA、EDL、AAF、剪映 JYPACK 与 OTIO / OTIOZ 两两互转。提供命令行与本地 Web 控制台，
 Windows 与 macOS 双端可用。
 
-> 完整功能清单见 [`FEATURES.md`](FEATURES.md)；剪映 OTIO 协议整理见 [`docs/`](docs/)。
+> 完整功能清单见 [`docs/FEATURES.md`](docs/FEATURES.md)；剪映 OTIO 协议整理见 [`docs/`](docs/)。
 
 ## 快速开始
 
+无需手动安装依赖：启动时会自动检查，缺失时自动创建项目内 `.venv` 并安装 `config/requirements.txt`（不污染系统 Python）。
+
 ```bash
-# 1. 装依赖（推荐项目内虚拟环境，不污染系统 Python）
-python3 -m venv .venv                      # Windows: python -m venv .venv
-source .venv/bin/activate                  # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-
-# 2. 转一个文件（输入/输出格式按扩展名或内容自动识别）
-python -m otio_bridge convert input.fcpxml output.otio
-
-# 3. 或者打开 Web 控制台（默认 http://127.0.0.1:8790/）
-./start_ui.command                         # macOS 双击也行；Windows 用 start_ui.bat
+# 打开 Web 控制台（默认 http://127.0.0.1:8790/）
+./scripts/start.command                 # macOS 双击也行；Windows 双击 scripts/start.bat
+# 或命令行直接启动（同样会自动检查/修复依赖）
+python launcher.py
 ```
 
-`.command` 脚本会自动发现项目内的 `.venv`，不需要先激活；跑测试另需 `pip install -r requirements-dev.txt`。
+转一个文件（输入/输出格式按扩展名或内容自动识别）：
+
+```bash
+python -m timerliner convert input.fcpxml output.otio
+```
+
+依赖检查 / 修复可单独执行：`python launcher.py --check`、`python launcher.py --fix`。
 
 ## 目录
 
@@ -45,67 +47,67 @@ python -m otio_bridge convert input.fcpxml output.otio
 > 关于 **EDR**：公开资料中没有名为 EDR 的时间线标准，本工具按 **EDL（CMX3600）** 处理并接受 `.edr` 扩展名。
 > 如果你指的是另一种格式，请告知样例文件即可扩展适配器。
 
-## 安装
+## 安装与依赖自动修复
 
-需要 Python 3.9+（Windows / macOS 均可）。
+需要 Python 3.9+（Windows / macOS 均可）。**正常无需手动装依赖**：
 
-```bash
-pip install -r requirements.txt
-# 可选：以命令形式安装
-pip install -e .
-# 跑测试还需要：pip install -r requirements-dev.txt（pytest + requests）
-```
+- 双击 `scripts/start.command` / `scripts/start.bat`，或运行 `python launcher.py` 时，启动器会依据 `config/requirements.txt` 检查 `opentimelineio`、`lxml`、`pyaaf2`（导入名 `aaf2`）、`cryptography` 是否齐全且版本达标；
+- 若缺失或版本过低，自动在项目内创建/修复 `.venv` 并安装依赖，然后切换到该虚拟环境启动，不改动系统 Python；
+- 直接运行 `python -m timerliner ...` 也内置同样的检查与自动修复逻辑。
 
-依赖：`opentimelineio`、`lxml`、`pyaaf2`、`cryptography`（剪映加密草稿离线解密）。
-macOS 上素材按内容匹配（帧数 / 时长 / 编码）需要 `ffprobe`：`brew install ffmpeg`。
-
-**推荐用项目内虚拟环境**（macOS 脚本会自动发现 `.venv`，不依赖系统 Python）：
+需要手动管理时：
 
 ```bash
+python launcher.py --check                      # 只检查依赖
+python launcher.py --fix                        # 只创建/修复 .venv 并安装依赖
+python launcher.py --no-fix ui --detach         # 只检查、不自动安装
+# 手动安装（可选）：
 python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt
-.venv/bin/python -m pytest tests -q      # 跑测试
-./start_ui.command                        # 启动 Web 控制台（等价双击）
+.venv/bin/python -m pip install -r config/requirements.txt
+.venv/bin/python -m pip install -r config/requirements-dev.txt   # 跑测试（pytest + requests）
+.venv/bin/python -m pytest tests -q
 ```
+
+macOS 上素材按内容匹配（帧数 / 时长 / 编码）还需要 `ffprobe`：`brew install ffmpeg`（不属于 Python 依赖，需单独安装）。
 
 ## 命令行用法
 
 ```bash
 # 查看格式与别名
-python -m otio_bridge formats
+python -m timerliner formats
 
 # 通用转换：输入/输出格式默认按扩展名或内容自动识别
-python -m otio_bridge convert input.fcpxml output.otio
-python -m otio_bridge convert input.otio output.fcpxml --fcpxml-version 1.7
-python -m otio_bridge convert input.drp output.otio
-python -m otio_bridge convert input.otio output.xml            # Premiere / DaVinci / FCP7 通用 xmeml
-python -m otio_bridge convert input.xml output.otio            # 自动识别 fcpxml / xmeml
-python -m otio_bridge convert input.drt output.fcpxml
-python -m otio_bridge convert input.otio output.drt
-python -m otio_bridge convert input.otio output.drp --template-drp base.drp
-python -m otio_bridge convert input.otio output.edl --fps 25
-python -m otio_bridge convert input.otio output.aaf
-python -m otio_bridge convert input.otio output.otioz --copy-media
-python -m otio_bridge inspect input.drp                       # 结构化摘要（JSON）
+python -m timerliner convert input.fcpxml output.otio
+python -m timerliner convert input.otio output.fcpxml --fcpxml-version 1.7
+python -m timerliner convert input.drp output.otio
+python -m timerliner convert input.otio output.xml            # Premiere / DaVinci / FCP7 通用 xmeml
+python -m timerliner convert input.xml output.otio            # 自动识别 fcpxml / xmeml
+python -m timerliner convert input.drt output.fcpxml
+python -m timerliner convert input.otio output.drt
+python -m timerliner convert input.otio output.drp --template-drp base.drp
+python -m timerliner convert input.otio output.edl --fps 25
+python -m timerliner convert input.otio output.aaf
+python -m timerliner convert input.otio output.otioz --copy-media
+python -m timerliner inspect input.drp                       # 结构化摘要（JSON）
 
 # 剪映 JYPACK
-python -m otio_bridge jypack list demo.jypack                 # 列出容器内文件
-python -m otio_bridge jypack inspect demo.jypack              # 容器 + 草稿摘要（是否加密等）
-python -m otio_bridge jypack extract demo.jypack out/         # 解媒体、草稿 JSON、包内 XML
-python -m otio_bridge jypack xml demo.jypack timeline.fcpxml  # 草稿时间线 -> FCPXML
-python -m otio_bridge jypack xml demo.jypack timeline.xml --xml-format fcp7xml --also-extract-xml
+python -m timerliner jypack list demo.jypack                 # 列出容器内文件
+python -m timerliner jypack inspect demo.jypack              # 容器 + 草稿摘要（是否加密等）
+python -m timerliner jypack extract demo.jypack out/         # 解媒体、草稿 JSON、包内 XML
+python -m timerliner jypack xml demo.jypack timeline.fcpxml  # 草稿时间线 -> FCPXML
+python -m timerliner jypack xml demo.jypack timeline.xml --xml-format fcp7xml --also-extract-xml
 
 # XML 来源软件识别（Premiere Pro / DaVinci Resolve / Final Cut Pro 7 / FCP X）
-python -m otio_bridge detect input.xml          # 输出 app / label / confidence / signals
-python -m otio_bridge convert input.xml out.otio --xml-source premiere   # 手动指定来源（auto 为自动）
+python -m timerliner detect input.xml          # 输出 app / label / confidence / signals
+python -m timerliner convert input.xml out.otio --xml-source premiere   # 手动指定来源（auto 为自动）
 
 # 多时间线：先列出再选
-python -m otio_bridge timelines input.drp       # 列出所有时间线（序号 / id / 名称 / 帧率 / 时长）
+python -m timerliner timelines input.drp       # 列出所有时间线（序号 / id / 名称 / 帧率 / 时长）
 
 # Web 控制台（后台启动 / 停止 / 查看状态）
-python -m otio_bridge ui --detach               # 后台启动并等待就绪，自动开浏览器
-python -m otio_bridge ui --status
-python -m otio_bridge ui --stop
+python -m timerliner ui --detach               # 后台启动并等待就绪，自动开浏览器
+python -m timerliner ui --status
+python -m timerliner ui --stop
 ```
 
 常用参数：
@@ -132,8 +134,8 @@ python -m otio_bridge ui --stop
 ## Python API
 
 ```python
-from otio_bridge.formats import read_timeline, write_timeline
-from otio_bridge.formats.base import Options
+from timerliner.formats import read_timeline, write_timeline
+from timerliner.formats.base import Options
 
 tl = read_timeline("input.fcpxml")
 write_timeline(tl, "output.otio")
@@ -146,21 +148,21 @@ write_timeline(tl, "output.fcpxml", "fcpxml", opts)
 ## Web 控制台（UI）
 
 ```bash
-python -m otio_bridge ui
+python -m timerliner ui
 # 默认 http://127.0.0.1:8790/   （可指定 --port 8790 --host 127.0.0.1 --data-dir ./.ui-data --no-browser）
 ```
 
-**启动 / 关停脚本**（仓库根目录，双击可用）：
+**启动 / 关停脚本**（位于 `scripts/`，双击可用；统一通过根目录 `launcher.py` 执行）：
 
 | 脚本 | 平台 | 作用 |
 |---|---|---|
-| `start_ui.bat` / `start_ui.command` | Windows / macOS | 后台启动服务（`ui --detach`：已运行则直接打开页面）、等待就绪、自动开浏览器；额外参数会透传（如 `--port 8791 --no-browser`） |
-| `stop_ui.bat` / `stop_ui.command` | Windows / macOS | 停止整个服务（`ui --stop`：先调 `/api/service/shutdown` 优雅关闭，超时按 `ui.pid` 结束进程树） |
-| `status_ui.bat` / `status_ui.command` | Windows / macOS | 查看服务是否在运行（PID / 端口 / 运行时长） |
+| `scripts/start.bat` / `scripts/start.command` | Windows / macOS | 检查并自动修复依赖，后台启动服务（`ui --detach`：已运行则直接打开页面）、等待就绪、自动开浏览器；额外参数会透传（如 `--port 8791 --no-browser`） |
+| `scripts/stop.bat` / `scripts/stop.command` | Windows / macOS | 停止整个服务（`ui --stop`：先调 `/api/service/shutdown` 优雅关闭，超时按 `ui.pid` 结束进程树） |
+| `scripts/status.bat` / `scripts/status.command` | Windows / macOS | 查看服务是否在运行（PID / 端口 / 运行时长） |
 
-脚本设置 `OTIO_BRIDGE_NO_PAUSE=1` 时结束时不再暂停（便于自动化调用）。服务把 pid/端口写入 `<data-dir>/ui.pid`，后台日志在 `<data-dir>/ui-server.log`。
-macOS 脚本的解释器优先级：`OTIO_BRIDGE_PYTHON` > 项目内 `.venv/bin/python` > `python3` > `python`；
-启动前会预检 `opentimelineio` / `lxml`，缺依赖时直接给安装提示。`.command` 已带可执行位（从压缩包解开后需 `chmod +x *.command`）。
+脚本设置 `TIMERLINER_NO_PAUSE=1` 时结束时不再暂停（便于自动化调用）。服务把 pid/端口写入 `<data-dir>/ui.pid`，后台日志在 `<data-dir>/ui-server.log`。
+启动器优先使用项目内 `.venv`；缺失依赖时自动创建 `.venv` 并按 `config/requirements.txt` 安装，不改动系统 Python。
+macOS 脚本解释器优先级：`TIMERLINER_PYTHON` > 项目内 `.venv/bin/python` > `python3` > `python`。`.command` 已带可执行位（从压缩包解开后需 `chmod +x scripts/*.command`）。
 
 功能：
 
@@ -188,9 +190,9 @@ macOS 脚本的解释器优先级：`OTIO_BRIDGE_PYTHON` > 项目内 `.venv/bin/
 - **封包默认开启**：`.otioz` 把素材写入 `media/` 并改写 `target_url`；`.dra` 把素材写入 `MediaFiles/` 并把工程
   `MediaFilePath` 指向随包素材。取消勾选「封包素材」则只写时间线。
 - **任务列表**：排队中 / 运行中 / 已完成 / 失败 / 已取消 / 已中断；实时日志、取消、重试、打开输出位置、删除记录、清理已结束。
-  任务持久化到 `data-dir/tasks.json`（默认 `~/.otio_bridge_ui`），重启后保留。
+  任务持久化到 `data-dir/tasks.json`（默认 `~/.timerliner_ui`），重启后保留。
 - **服务控制**：右上角「重启服务」——拉起同端口新进程（新 PID）并退出旧进程，页面自动重连、任务列表保留；
-  「关闭服务」——中止运行中任务并退出整个服务（页面显示离线提示，重新运行 `python -m otio_bridge ui` 或双击 `start_ui.bat` 后自动重连）。
+  「关闭服务」——中止运行中任务并退出整个服务（页面显示离线提示；再次使用时双击 `scripts/start.command` / `scripts/start.bat` 即可一键重新启动并自动重连）。
 - **来源包选项（JYPACK / 剪映草稿 / DRA）**：输入 `.jypack` / `.zip` / `.dra` / 剪映草稿文件夹且任务类型为转换时自动检查包内容并在表单显示：
   - 包内含素材 → 询问「是否输出素材文件」，勾选后输出到 XML 同目录的 `<时间线名>_clips/` 文件夹；
   - 包内含多条时间线 → 询问「全部导出」还是「只导出指定一条」（下拉选择）；
@@ -202,7 +204,7 @@ macOS 脚本的解释器优先级：`OTIO_BRIDGE_PYTHON` > 项目内 `.venv/bin/
 
 说明与注意：
 
-- 任务由后台单 worker 串行执行子进程（`python -m otio_bridge ...`），关闭/重启服务会中断运行中的任务（标记「已中断」后可重试）。
+- 任务由后台单 worker 串行执行子进程（`python -m timerliner ...`），关闭/重启服务会中断运行中的任务（标记「已中断」后可重试）。
 - 本地工具，无鉴权，默认仅监听 `127.0.0.1`；请勿暴露到不可信网络。
 - 常用 API：
 
@@ -227,7 +229,7 @@ macOS 脚本的解释器优先级：`OTIO_BRIDGE_PYTHON` > 项目内 `.venv/bin/
 
 读写端拿到的媒体引用可能是 POSIX 绝对路径、Windows 盘符路径、UNC、`file://` URL 或包内相对路径，
 不能直接用本机 `pathlib` 解释（macOS 上反斜杠只是普通字符、盘符不是绝对路径；Windows 上 POSIX 绝对路径会被当成当前盘根）。
-统一走 `otio_bridge/pathspec.py`：
+统一走 `src/timerliner/pathspec.py`：
 
 - `basename()`：`/` 与 `\` 都当分隔符，URL 先取 path 并解 `%XX`（两端取到的文件名一致）。
 - `local_path()`：`file://localhost/D:/x.mp4` 的前导斜杠**两端都**去掉（macOS 上不再变成根目录下的 `/D:`）；
@@ -247,9 +249,9 @@ macOS 脚本的解释器优先级：`OTIO_BRIDGE_PYTHON` > 项目内 `.venv/bin/
   POSIX 对进程组发 SIGTERM→SIGKILL（等价「结束进程树」）。
 - **EDL** 统一写 CRLF（CMX3600 规范，Windows 行为不变）；其余 XML / OTIO 仍按平台换行（内容等价，双端都能读）。
 - **文件名**：Web 任务输出名仍按 Windows 口径校验（拒绝 `/ \ : * ? " < > |`），保证 macOS 上产出的文件拿到 Windows 也能用。
-- **退出码**：`python -m otio_bridge ui --status/--stop/--detach` 的退出码现在会透传（原先恒为 0），脚本才能判断成败。
-- **启动脚本**：解释器优先级 `OTIO_BRIDGE_PYTHON` > 项目内 `.venv/bin/python` > `python3` > `python`；
-  启动前预检 `opentimelineio` / `lxml`，缺依赖直接给安装命令而不是 traceback。
+- **退出码**：`python -m timerliner ui --status/--stop/--detach` 的退出码现在会透传（原先恒为 0），脚本才能判断成败。
+- **启动脚本**：解释器优先级 `TIMERLINER_PYTHON` > 项目内 `.venv/bin/python` > `python3` > `python`；
+  启动前依据 `config/requirements.txt` 检查全部运行时依赖，缺失时自动创建/修复项目内 `.venv` 并安装依赖，不再抛 traceback。
   macOS 脚本里的 bash 变量一律写成 `${var}`——中文 UTF-8 locale 下 `$var` 后紧跟全角字符（如 `）`）会被当成变量名的一部分而报 `unbound variable`。
 
 ### 尚未在真机上验证的部分
@@ -257,7 +259,7 @@ macOS 脚本的解释器优先级：`OTIO_BRIDGE_PYTHON` > 项目内 `.venv/bin/
 - macOS 原生文件选择器（`osascript`）与「打开位置」（`open -R`）只有单元测试覆盖（脚本生成 / 取消 / 失败回退、参数形态），
   **没有在真实图形会话里点击验证过**；AppleScript 语法用 `osacompile` 编译通过。
 - 路径 / URL 改动在**真实 DRP / DRA / 剪映草稿样本**上没跑过（这些样本只存在于原 Windows 机器，对应测试在本机全部跳过）。
-- Windows 端本轮未实测：`start_ui.bat` / `stop_ui.bat` / `status_ui.bat` 与 PowerShell 选择器保持原样，改动集中在跨平台路径层与 macOS 分支。
+- Windows 端本轮未实测：`scripts/start.bat` / `scripts/stop.bat` / `scripts/status.bat` 与 PowerShell 选择器保持原样，改动集中在跨平台路径层与 macOS 分支。
 
 ## 时间码测试视频（外部资源，不在本仓库）
 
@@ -269,7 +271,7 @@ macOS 脚本的解释器优先级：`OTIO_BRIDGE_PYTHON` > 项目内 `.venv/bin/
 规则 `pos = floor(t) % 60; pos==0 黄; 奇数 红; 偶数(>0) 绿`，写在 `manifest.json` 的 `band` 字段。
 
 全部通过验证（11/11 视频，100 个抽样帧）：容器/帧数/时长/流 timecode/完整解码/画面/烧录时间码比对（IoU 最低 0.985、相邻帧最高 0.937）/
-**色带颜色 100/100**，`otio_bridge.timecode` 的 30 项 SMPTE 检查也全部通过。
+**色带颜色 100/100**，`timerliner.timecode` 的 30 项 SMPTE 检查也全部通过。
 详见 `D:\PDEVs\otiotest\README.md` 与 `verify_report.json`；重新生成/验证脚本为
 `generate_timecode_videos.py`（`--force` 全部重生成）、`verify_timecode_videos.py`（需 `PYTHONPATH` 指向本仓库）。
 
@@ -442,7 +444,7 @@ macOS 脚本的解释器优先级：`OTIO_BRIDGE_PYTHON` > 项目内 `.venv/bin/
 ## 测试
 
 ```bash
-pip install -r requirements-dev.txt      # pytest + requests（运行时依赖见 requirements.txt）
+pip install -r config/requirements-dev.txt      # pytest + requests（运行时依赖见 config/requirements.txt）
 python -m pytest tests -q                # 或 .venv/bin/python -m pytest tests -q
 ```
 
@@ -472,59 +474,59 @@ XML 来源识别接口、`/api/detect`、xmlSource 透传 `--xml-source`、
 ## 目录结构
 
 ```
-otio_bridge/
-  cli.py               # 命令行
-  timecode.py          # 帧/秒/时间码/FCPXML RationalTime
-  otio_utils.py        # OTIO 构造与读取辅助
-  media_resolve.py     # 素材解析 / 重链 / 封包（OTIOZ · DRA）
-  pathspec.py          # 平台无关的路径 / URL 规范化（双端兼容层）
-  formats/
-    __init__.py        # 注册表、自动识别、读写入口（含 xml_source 解析器选择）
-    base.py            # Options / FormatHandler
-    detect.py          # 来源软件识别（Premiere / Resolve / FCP7 / FCP X…，带证据与置信度）
-    timelines.py       # 多时间线枚举与选择
-    otio_json.py       # .otio / .otioz
-    fcpxml.py          # FCPXML 1.7–1.11
-    xmeml.py           # FCP7 / Premiere / DaVinci XML
-    prproj.py          # Premiere Pro .prproj（扁平对象图 XML，gzip）
-    resolve.py         # .drt / .drp / .dra
-    edl.py             # CMX3600 EDL / EDR
-    aaf.py             # AAF (pyaaf2)
-    jianying.py        # .jypack / 剪映草稿文件夹 / draft_content.json（含加密草稿离线解密）
-    passthrough.py     # 透传辅助
-  web/
-    server.py          # 本地 HTTP 服务：任务队列、重启/关闭、目录浏览、/api/detect、后台启动/停止
-    __main__.py        # python -m otio_bridge.web
-    static/
-      index.html       # 控制台页面（含主题切换、XML 来源软件下拉与识别提示）
-      app.js           # 前端交互（无依赖）
-      style.css        # 深色 / 浅色主题变量
-docs/
-  jianying-otioz-protocol.md      # 剪映 OTIOZ 协议整理
-  jianying-otio-v1.0.0-full.md    # 协议完整字段规范（抓取全文）
-tools/
-  ref_inspect.py       # 开发辅助：对比不同软件导出的同一工程（不进包、不被测试引用）
-tests/
-  fixtures/sample_timeline.fcpxml  # 测试夹具
-  sample.py            # 构造示例时间线
-  test_roundtrip.py    # 格式互转与时间码
-  test_jianying_otioz.py
-  test_detect.py       # XML 来源软件识别、--xml-source 手动覆盖
-  test_jypack_multi.py # JYPACK 多时间线、素材提取、原生文件选择器
-  test_draft_prproj.py # 剪映草稿文件夹（含加密草稿）与 PRPROJ 读写往返
-  test_xml_app_features.py # 按来源软件优化：变速/转场/pproTicks/链接组映射、丢弃报告、FCPXML timeMap
-  test_multitimeline.py    # 多时间线选择与批量导出
-  test_media_resolve.py    # 素材评分与重链、OTIOZ/DRA 封包
-  test_resolve_negative_time.py # Resolve XML 负值 start/end 回推、OTIOZ 时间参数校验
-  test_unicode_paths.py    # 中文与空格路径（平台相关用例按平台跳过）
-  test_web.py          # Web UI 端到端（含重启 / 关闭服务、/api/detect）
-  test_cross_platform.py # 双端兼容：pathspec、写出端 URI/文件名、包内路径安全、macOS 选择器与打开位置、EDL 换行、退出码
-start_ui.bat / start_ui.command   # 启动 UI（后台启动 + 打开浏览器）
-stop_ui.bat / stop_ui.command     # 停止 UI（优雅关闭，超时按 ui.pid 结束进程树）
-status_ui.bat / status_ui.command # 查看 UI 运行状态
-pyproject.toml / requirements.txt / requirements-dev.txt
-README.md / FEATURES.md
-.venv/                # 可选：项目内虚拟环境（脚本自动发现；不属于源码）
+Timerliner/
+├── README.md                 # 项目说明
+├── pyproject.toml            # 打包与 pytest 配置（src layout）
+├── launcher.py               # 统一启动器：依赖检查 + 自动修复 + 启动程序
+├── config/
+│   ├── requirements.txt      # 运行时依赖（依赖检查的唯一来源）
+│   └── requirements-dev.txt  # 测试依赖（pytest + requests）
+├── scripts/
+│   ├── start.bat / start.command   # 启动 UI（自动检查/修复依赖 + 后台启动 + 打开浏览器）
+│   ├── stop.bat / stop.command     # 停止 UI（优雅关闭，超时按 ui.pid 结束进程树）
+│   └── status.bat / status.command # 查看 UI 运行状态
+├── src/timerliner/
+│   ├── __main__.py          # python -m timerliner（内置依赖检查与自动修复）
+│   ├── bootstrap.py         # 依赖检查、.venv 自动创建与安装（仅标准库）
+│   ├── cli.py               # 命令行
+│   ├── timecode.py          # 帧/秒/时间码/FCPXML RationalTime
+│   ├── otio_utils.py        # OTIO 构造与读取辅助
+│   ├── media_resolve.py     # 素材解析 / 重链 / 封包（OTIOZ · DRA）
+│   ├── pathspec.py          # 平台无关的路径 / URL 规范化（双端兼容层）
+│   ├── formats/
+│   │   ├── __init__.py      # 注册表、自动识别、读写入口（含 xml_source 解析器选择）
+│   │   ├── base.py          # Options / FormatHandler
+│   │   ├── detect.py        # 来源软件识别（Premiere / Resolve / FCP7 / FCP X…，带证据与置信度）
+│   │   ├── timelines.py     # 多时间线枚举与选择
+│   │   ├── otio_json.py     # .otio / .otioz
+│   │   ├── fcpxml.py        # FCPXML 1.7–1.11
+│   │   ├── xmeml.py         # FCP7 / Premiere / DaVinci XML
+│   │   ├── prproj.py        # Premiere Pro .prproj（扁平对象图 XML，gzip）
+│   │   ├── resolve.py       # .drt / .drp / .dra
+│   │   ├── edl.py           # CMX3600 EDL / EDR
+│   │   ├── aaf.py           # AAF (pyaaf2)
+│   │   ├── jianying.py      # .jypack / 剪映草稿文件夹 / draft_content.json（含加密草稿离线解密）
+│   │   └── passthrough.py   # 透传辅助
+│   └── web/
+│       ├── server.py        # 本地 HTTP 服务：任务队列、重启/关闭、目录浏览、/api/detect、后台启动/停止
+│       ├── __main__.py      # python -m timerliner.web
+│       └── static/
+│           ├── logo.svg     # Timerliner 图标（时间线 + 计时播放头）
+│           ├── index.html   # 控制台页面（含主题切换、XML 来源软件下拉与识别提示）
+│           ├── app.js       # 前端交互（无依赖）
+│           └── style.css    # 深色 / 浅色主题变量
+├── docs/
+│   ├── FEATURES.md                 # 完整功能清单
+│   ├── jianying-otioz-protocol.md  # 剪映 OTIOZ 协议整理
+│   └── jianying-otio-v1.0.0-full.md # 协议完整字段规范（抓取全文）
+├── tools/
+│   └── ref_inspect.py       # 开发辅助：对比不同软件导出的同一工程（不进包、不被测试引用）
+├── tests/
+│   ├── conftest.py          # 将 src/ 加入 sys.path 与 PYTHONPATH
+│   ├── fixtures/sample_timeline.fcpxml  # 测试夹具
+│   ├── sample.py            # 构造示例时间线
+│   └── test_*.py            # 各模块测试
+└── .venv/                   # 可选：项目内虚拟环境（启动器自动创建/发现；不属于源码）
 ```
 
 ## 已知限制
@@ -545,12 +547,12 @@ README.md / FEATURES.md
 
 | 现象 | 原因 / 处理 |
 |---|---|
-| 双击 `start_ui.command` 报 `ModuleNotFoundError: No module named 'opentimelineio'` | 依赖没装，或装到了别的解释器。新版脚本会先预检并给安装命令；推荐在项目目录建 `.venv`（脚本自动发现），或用 `OTIO_BRIDGE_PYTHON=/path/to/python3 ./start_ui.command` 指定 |
+| 启动报依赖缺失 / pip 安装失败 | 启动器会自动创建 `.venv` 并安装 `config/requirements.txt`；若网络或 pip 源不可用，可手动执行 `python launcher.py --fix` 查看详细错误，或用 `TIMERLINER_PYTHON=/path/to/python3 ./scripts/start.command` 指定基础解释器 |
 | 终端里能跑、双击不行 | 双击时 PATH 与终端不同。脚本优先用项目内 `.venv`，其次才找 `python3` |
-| 双击后窗口一闪而过 | 正常：未设 `OTIO_BRIDGE_NO_PAUSE=1` 时脚本会等回车；启动失败看日志 `~/.otio_bridge_ui/ui-server.log` |
-| `.command` 提示没有权限 / 无法执行 | `chmod +x *.command`（从压缩包解开后执行位会丢） |
+| 双击后窗口一闪而过 | 正常：未设 `TIMERLINER_NO_PAUSE=1` 时脚本会等回车；启动失败看日志 `~/.timerliner_ui/ui-server.log` |
+| `.command` 提示没有权限 / 无法执行 | `chmod +x scripts/*.command`（从压缩包解开后执行位会丢） |
 | 页面报「无法打开系统文件选择器」 | 会自动退回网页内目录浏览。macOS 需要在有图形会话的终端里启动服务；`osascript` 不可用时还会试 tkinter |
-| 端口被占用 | 服务会等旧进程释放端口最多 15 秒；仍失败换端口：`./start_ui.command --port 8791` |
+| 端口被占用 | 服务会等旧进程释放端口最多 15 秒；仍失败换端口：`./scripts/start.command --port 8791` |
 | `ui --status` 返回非 0 | 这是预期：未运行时返回 1（退出码现在会透传，脚本靠它判断成败） |
 | 素材只按文件名匹配、候选没有帧数/编码 | 没装 `ffprobe`（macOS：`brew install ffmpeg`） |
 | 输出文件名被拒 | 文件名不能含 `/ \ : * ? " < > \|`（按 Windows 口径校验，保证跨平台可用）；目录请填在「输出地址」 |

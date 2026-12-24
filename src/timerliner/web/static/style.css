@@ -91,11 +91,8 @@ body {
 .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .logo {
   width: 38px; height: 38px; border-radius: 10px;
-  display: flex; align-items: center; justify-content: center;
-  font-weight: 800; font-size: 15px; letter-spacing: .5px;
-  background: linear-gradient(135deg, #2f7fe0, #7f5bff);
-  color: #fff;
-  box-shadow: 0 4px 18px rgba(64, 130, 255, .35);
+  object-fit: contain;
+  box-shadow: 0 4px 18px rgba(79, 109, 245, .35);
   flex: none;
 }
 .brand h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: .2px; }
@@ -130,7 +127,6 @@ body {
   color: #ffd9d9; font-size: 15px;
 }
 .banner code { font-family: var(--mono); background: var(--code-bg); padding: 1px 6px; border-radius: 4px; }
-.banner-cmd { color: var(--muted); }
 
 /* ---------- layout ---------- */
 .layout {

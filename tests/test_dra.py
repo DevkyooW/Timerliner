@@ -9,10 +9,10 @@ from pathlib import Path
 import pytest
 import opentimelineio as otio
 
-from otio_bridge.formats import detect_format, read_timeline, write_timeline, HANDLERS
-from otio_bridge.formats.base import Options
-from otio_bridge.formats import resolve as resolve_mod
-from otio_bridge.formats import timelines as timelines_mod
+from timerliner.formats import detect_format, read_timeline, write_timeline, HANDLERS
+from timerliner.formats.base import Options
+from timerliner.formats import resolve as resolve_mod
+from timerliner.formats import timelines as timelines_mod
 
 REAL_DRA = Path(r"C:\Users\caojiayang\Downloads\新建项目 7.dra")
 REAL_DRP = Path(r"C:\Users\caojiayang\Downloads\新建项目 7.drp")
@@ -102,7 +102,7 @@ def test_dra_write_requires_template(tmp_path):
 
 @pytest.mark.skipif(not REAL_DRA.is_dir(), reason="真实 DRA 样本不存在")
 def test_dra_web_preview_and_target_rule(tmp_path):
-    from otio_bridge.web.server import preview_file, build_task_spec
+    from timerliner.web.server import preview_file, build_task_spec
 
     pv = preview_file(REAL_DRA)
     assert pv["ok"] and pv["format"] == "dra" and pv["name"] == "Timeline 1"
@@ -122,7 +122,7 @@ def test_dra_web_preview_and_target_rule(tmp_path):
 
 @pytest.mark.skipif(not REAL_DRA.is_dir(), reason="真实 DRA 样本不存在")
 def test_real_dra_read_relink_and_extract(tmp_path):
-    from otio_bridge.cli import _convert_multi
+    from timerliner.cli import _convert_multi
 
     tl = read_timeline(REAL_DRA, None, Options())
     assert tl.name == "Timeline 1"

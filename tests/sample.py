@@ -1,6 +1,6 @@
 import opentimelineio as otio
 
-from otio_bridge.otio_utils import (
+from timerliner.otio_utils import (
     add_marker,
     new_clip,
     new_gap,

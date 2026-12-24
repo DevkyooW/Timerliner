@@ -1,4 +1,4 @@
-"""otio-bridge 命令行入口。"""
+"""Timerliner 命令行入口。"""
 from __future__ import annotations
 
 import argparse
@@ -395,7 +395,7 @@ def cmd_jypack_extract(args):
         extract_media=not args.no_media,
         extract_xml=not args.no_xml,
     )
-    report_path = Path(args.out_dir) / "otio-bridge-extract-report.json"
+    report_path = Path(args.out_dir) / "timerliner-extract-report.json"
     report_path.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"ok": True, "out_dir": res["out_dir"], "written": len(res["written"]),
                       "report": str(report_path)}, ensure_ascii=False, indent=2))
@@ -434,10 +434,10 @@ def cmd_ui(args):
 
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
-        prog="otio-bridge",
+        prog="timerliner",
         description="以 OpenTimelineIO 为中枢的时间线格式互转（FCPXML / xmeml / DRT / DRP / EDL / AAF / JYPACK / OTIOZ）",
     )
-    ap.add_argument("--version", action="version", version=f"otio-bridge {__version__}")
+    ap.add_argument("--version", action="version", version=f"timerliner {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def common(p):
@@ -534,7 +534,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("ui", help="启动 Web 控制台（任务列表 / 输出地址与文件名 / 重启与关闭服务）")
     p.add_argument("--host", default="127.0.0.1", help="监听地址（默认 127.0.0.1，仅本机）")
     p.add_argument("--port", type=int, default=8790, help="监听端口（默认 8790）")
-    p.add_argument("--data-dir", default=None, help="任务持久化目录（默认 ~/.otio_bridge_ui）")
+    p.add_argument("--data-dir", default=None, help="任务持久化目录（默认 ~/.timerliner_ui）")
     p.add_argument("--no-browser", action="store_true", help="启动后不自动打开浏览器")
     p.add_argument("--detach", action="store_true", help="后台启动并等待就绪（已运行则不重复启动）")
     p.add_argument("--stop", action="store_true", help="停止正在运行的服务")
@@ -545,6 +545,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None):
+    from . import bootstrap
+
+    if not bootstrap.ensure_in_process(auto_install=True):
+        return 1
     ap = build_parser()
     args = ap.parse_args(argv)
     try:
@@ -553,7 +557,7 @@ def main(argv=None):
         print(f"错误: {exc}", file=sys.stderr)
         return 1
     # 子命令返回的整数退出码要透传（ui --status / --stop / --detach 依赖它，
-    # start_ui / stop_ui 的 .bat 与 .command 脚本也靠它判断成败）
+    # scripts/start.* / scripts/stop.* 的 .bat 与 .command 脚本也靠它判断成败）
     return int(rc) if isinstance(rc, int) else 0
 
 

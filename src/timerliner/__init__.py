@@ -1,4 +1,4 @@
-"""otio-bridge: 以 OpenTimelineIO 为中枢的时间线格式互转工具。
+"""Timerliner: 以 OpenTimelineIO 为中枢的时间线格式互转工具。
 
 支持的格式：
   otio / otioz（含剪映 OTIOZ 协议）

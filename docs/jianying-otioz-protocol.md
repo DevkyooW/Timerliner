@@ -73,7 +73,7 @@ Marker.2 点/范围标记、相邻图片/视频资源转场；ExternalReference 
 
 ## 5. 与本工具的关系
 
-- `otio-bridge` 用 OpenTimelineIO 0.18 生成/读取 `content.otio`：OTIO 输出为 `Clip.2`（协议明确支持），
+- `Timerliner` 用 OpenTimelineIO 0.18 生成/读取 `content.otio`：OTIO 输出为 `Clip.2`（协议明确支持），
   写入 `.otioz` 时自动补全 `metadata.jianying.canvas` 与每个 Clip 的 `metadata.jianying.material_id`。
 - OpenTimelineIO 0.18 会给 Stack/Track/Clip/Gap 序列化 `"color": null`（协议 V1.0.0 没有该字段），
   剪映导入会报「不支持color」；写 `.otioz` 时会移除所有 OTIO 对象的 `color` 字段（普通 `.otio` 不受影响）。

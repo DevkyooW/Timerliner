@@ -469,7 +469,7 @@ def package_media_resolver(input_path):
 
     def _tmp_root() -> Path:
         if state["root"] is None:
-            root = Path(tempfile.mkdtemp(prefix="otio-bridge-pkg-"))
+            root = Path(tempfile.mkdtemp(prefix="timerliner-pkg-"))
             atexit.register(shutil.rmtree, str(root), True)
             state["root"] = root
         return state["root"]
