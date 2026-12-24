@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "otio-bridge"
+version = "0.1.0"
+description = "以 OpenTimelineIO 为中枢的时间线格式互转（FCPXML / xmeml / DRT / DRP / EDL / AAF / JYPACK / OTIOZ）"
+requires-python = ">=3.9"
+dependencies = [
+    "opentimelineio>=0.17",
+    "lxml>=4.9",
+    "pyaaf2>=1.7",
+]
+
+[project.scripts]
+otio-bridge = "otio_bridge.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["otio_bridge*"]
+
+[tool.setuptools.package-data]
+otio_bridge = ["web/static/*"]

@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>otio-bridge 控制台</title>
+  <script>
+    (function () {
+      try {
+        var stored = localStorage.getItem('ob-theme');
+        var theme = stored || (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+        document.documentElement.setAttribute('data-theme', theme);
+      } catch (e) { /* ignore */ }
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">OB</div>
+      <div>
+        <h1>otio-bridge <span class="ver">控制台</span></h1>
+        <p class="sub">时间线格式互转 · FCPXML / XML / DRT / DRP / EDL / AAF / JYPACK / OTIO</p>
+      </div>
+    </div>
+    <div class="service-box">
+      <div id="service-pill" class="pill pill-idle"><span class="dot"></span><span id="service-text">连接中…</span></div>
+      <div class="service-actions">
+        <button id="btn-theme" class="btn btn-ghost" type="button" title="切换深色 / 浅色模式">浅色模式</button>
+        <button id="btn-restart" class="btn btn-ghost" type="button" title="重启整个服务进程（会中断正在运行的任务）">重启服务</button>
+        <button id="btn-shutdown" class="btn btn-danger" type="button" title="关闭整个服务进程">关闭服务</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="offline-banner" class="banner hidden">
+    <span id="offline-text">服务已关闭或未连接。</span>
+    <span class="banner-cmd">终端运行：<code>python -m otio_bridge ui</code></span>
+    <button id="btn-reconnect" class="btn btn-ghost btn-mini" type="button">重新连接</button>
+  </div>
+
+  <main class="layout">
+    <section class="panel form-panel">
+      <h2>新建任务</h2>
+      <form id="task-form" autocomplete="off">
+        <label class="field">
+          <span>任务类型</span>
+          <select id="f-kind">
+            <option value="convert">格式转换（convert）</option>
+            <option value="inspect">检查摘要（inspect）</option>
+            <option value="extract">JYPACK 解包（extract）</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>输入文件 / 剪映草稿文件夹</span>
+          <div class="row">
+            <input id="f-input" type="text" placeholder="选择文件，或文件夹：剪映草稿 / DRA 项目存档（如 D:\JianyingPro Drafts\12月21日、xxx.dra）" spellcheck="false">
+          <button type="button" class="btn btn-ghost" data-browse="file" data-target="f-input" title="选择单个文件：drp / drt / fcpxml / xml / otio / otioz / prproj / edl / edr / aaf / jypack">选择文件</button>
+          <button type="button" class="btn btn-ghost" data-browse="dir" data-target="f-input" title="选择文件夹：DRA 项目存档（xxx.dra）或剪映工程草稿文件夹">选文件夹</button>
+          </div>
+          <small id="f-input-hint" class="hint">选择后自动识别格式，并决定可用的转换方式</small>
+        </label>
+
+        <div class="field" id="wrap-timelines" hidden>
+          <span>时间线</span>
+          <div class="tl-bar">
+            <div class="tl-dropdown">
+              <button type="button" id="tl-toggle" class="tl-toggle" aria-haspopup="true" aria-expanded="false">
+                <span id="tl-summary">选择时间线…</span><span class="tl-caret">▾</span>
+              </button>
+              <div id="tl-menu" class="tl-menu hidden" role="listbox" aria-multiselectable="true"></div>
+            </div>
+            <label class="check tl-all" title="导出全部时间线">
+              <input type="checkbox" id="tl-all"> 全部
+            </label>
+          </div>
+          <small id="tl-hint" class="hint"></small>
+        </div>
+
+        <div class="field hidden" id="wrap-jypack">
+          <span>来源包导出选项（JYPACK / 剪映草稿 / DRA）</span>
+          <div class="jp-box">
+            <div id="jp-info" class="hint"></div>
+            <div id="jp-media-row" class="jp-row hidden">
+              <div class="jp-q">包含素材文件，是否输出？</div>
+              <label class="check"><input type="checkbox" id="jp-media" checked>
+                是，输出到输出文件同目录的 <code>&lt;时间线名&gt;_clips</code> 文件夹（只输出所选时间线用到的素材）</label>
+            </div>
+          </div>
+        </div>
+
+        <label class="field hidden" id="wrap-xmlsrc">
+          <span>XML 来源软件</span>
+          <select id="f-xmlsrc">
+            <option value="auto">自动识别</option>
+            <option value="premiere">Adobe Premiere Pro</option>
+            <option value="resolve">DaVinci Resolve</option>
+            <option value="fcp7">Final Cut Pro 7</option>
+            <option value="fcpx">Final Cut Pro X（FCPXML）</option>
+          </select>
+          <small id="f-detect" class="hint">选好输入文件后自动判断是哪个软件导出的 XML，并按该软件特性映射变速 / 转场等可对应内容</small>
+          <small id="f-xml-preview" class="hint preview-line hidden"></small>
+        </label>
+
+        <label class="field" id="wrap-to">
+          <span>目标格式</span>
+          <select id="f-to">
+            <option value="auto">自动（按输出文件名扩展名）</option>
+          </select>
+          <small id="f-compat" class="hint"></small>
+        </label>
+
+        <label class="field">
+          <span>输出地址（目录）</span>
+          <div class="row">
+            <input id="f-dir" type="text" placeholder="默认与输入文件同目录" spellcheck="false">
+            <button type="button" class="btn btn-ghost" data-browse="dir" data-target="f-dir">浏览</button>
+          </div>
+        </label>
+
+        <label class="field">
+          <span>输出文件名</span>
+          <input id="f-name" type="text" placeholder="留空：输入文件名 + 新扩展名；重名自动加 _1" spellcheck="false">
+          <small id="f-preview" class="hint"></small>
+        </label>
+
+        <details class="advanced">
+          <summary>高级选项</summary>
+          <div class="grid2">
+            <label class="field">
+              <span>帧率 fps（EDL 读取 / OTIOZ 输出时间线帧率）</span>
+              <input id="f-fps" type="number" step="0.001" min="1" max="240" placeholder="自动">
+              <small class="hint">留空自动。转 OTIOZ 时按此帧率统一时间线并写入剪映草稿帧率</small>
+            </label>
+            <label class="field">
+              <span>时间线序号（drt / drp 多条时）</span>
+              <input id="f-timeline" type="number" min="0" step="1" value="0">
+            </label>
+            <label class="field">
+              <span>FCPXML 版本</span>
+              <select id="f-fcpxml">
+                <option>1.7</option><option>1.8</option><option>1.9</option>
+                <option>1.10</option><option>1.11</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>EDL 时间码</span>
+              <select id="f-df">
+                <option value="">自动</option>
+                <option value="df">丢帧（DROP FRAME）</option>
+                <option value="ndf">非丢帧（NON-DROP）</option>
+              </select>
+            </label>
+          </div>
+          <label class="field">
+            <span>模板 DRP（写 .drp 时必填）</span>
+            <div class="row">
+              <input id="f-template" type="text" placeholder="真实 Resolve 工程导出的 .drp" spellcheck="false">
+              <button type="button" class="btn btn-ghost" data-browse="file" data-target="f-template">浏览</button>
+            </div>
+          </label>
+          <label class="field">
+            <span>媒体相对路径基准目录（可选）</span>
+            <div class="row">
+              <input id="f-basedir" type="text" placeholder="默认：服务启动目录" spellcheck="false">
+              <button type="button" class="btn btn-ghost" data-browse="dir" data-target="f-basedir">浏览</button>
+            </div>
+          </label>
+          <div class="checks">
+            <label class="check" id="wrap-copy"><input type="checkbox" id="f-copy"> 封包素材（OTIOZ 的 media/ · DRA 的 MediaFiles/）</label>
+            <label class="check" id="wrap-overwrite"><input type="checkbox" id="f-overwrite"> 允许覆盖已存在的输出文件</label>
+            <label class="check hidden" id="wrap-nomedia"><input type="checkbox" id="f-nomedia"> JYPACK 解包时不提取媒体文件</label>
+          </div>
+        </details>
+
+        <button type="submit" id="btn-submit" class="btn btn-primary btn-block">创建任务</button>
+        <p class="hint">任务在后台串行执行；右侧可查看日志、取消、重试、打开输出位置。</p>
+      </form>
+    </section>
+
+    <section class="panel tasks-panel">
+      <div class="panel-head">
+        <h2>任务列表 <span id="task-count" class="count">0</span></h2>
+        <div class="panel-actions">
+          <button id="btn-refresh" class="btn btn-ghost" type="button">刷新</button>
+          <button id="btn-clear" class="btn btn-ghost" type="button">清理已结束</button>
+        </div>
+      </div>
+      <div id="task-list" class="task-list"></div>
+      <div id="task-empty" class="empty">还没有任务。填好左侧表单后点「创建任务」。</div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span>本地工具，仅监听本机地址；输出路径与文件名可在每次任务中单独指定。</span>
+  </footer>
+
+  <div id="browse-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <div class="modal-head">
+        <strong id="modal-title">选择目录</strong>
+        <button id="modal-close" class="btn btn-ghost btn-mini" type="button">关闭</button>
+      </div>
+      <div class="modal-path">
+        <input id="modal-path-input" type="text" spellcheck="false" placeholder="输入路径后回车">
+        <button id="modal-go" class="btn btn-ghost" type="button">前往</button>
+      </div>
+      <div id="modal-drives" class="drives"></div>
+      <div id="modal-list" class="browse-list"></div>
+      <div class="modal-foot">
+        <span id="modal-hint" class="hint"></span>
+        <button id="modal-pick-dir" class="btn btn-primary" type="button">选择当前文件夹</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="relink-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-box modal-wide">
+      <div class="modal-head">
+        <strong>素材链接</strong>
+        <button id="relink-close" class="btn btn-ghost btn-mini" type="button">关闭</button>
+      </div>
+      <div class="relink-body">
+        <p id="relink-summary" class="hint"></p>
+        <div id="relink-list" class="relink-list"></div>
+      </div>
+      <div class="modal-foot">
+        <button id="relink-add-dir" class="btn btn-ghost" type="button">添加搜索文件夹…</button>
+        <span class="spacer"></span>
+        <button id="relink-cancel" class="btn btn-ghost" type="button">取消</button>
+        <button id="relink-continue" class="btn btn-primary" type="button">确认并封包</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

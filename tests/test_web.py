@@ -1,0 +1,342 @@
+"""Web UI 后端端到端测试：任务创建/执行、输出路径与文件名、重启服务、关闭服务。"""
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+import requests
+
+from otio_bridge.formats import write_timeline
+from otio_bridge.web.server import build_command, build_task_spec
+
+from .sample import make_sample_timeline
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _free_port() -> int:
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+class UIServer:
+    def __init__(self, tmp_path: Path):
+        self.port = _free_port()
+        self.data_dir = tmp_path / "ui-data"
+        self.base = f"http://127.0.0.1:{self.port}"
+        self.log_path = tmp_path / "ui-server.log"
+        self._log = open(self.log_path, "wb")
+        self.proc = subprocess.Popen(
+            [sys.executable, "-m", "otio_bridge.web", "--host", "127.0.0.1",
+             "--port", str(self.port), "--data-dir", str(self.data_dir), "--no-browser"],
+            cwd=str(ROOT), stdout=self._log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+        )
+
+    def wait_health(self, timeout: float = 20.0) -> dict:
+        deadline = time.time() + timeout
+        last = None
+        while time.time() < deadline:
+            try:
+                r = requests.get(self.base + "/api/health", timeout=2)
+                if r.status_code == 200:
+                    return r.json()
+            except Exception as exc:  # noqa: BLE001
+                last = exc
+            time.sleep(0.2)
+        raise AssertionError(f"服务未在 {timeout}s 内就绪: {last}\n{self.log_text()}")
+
+    def log_text(self) -> str:
+        try:
+            self._log.flush()
+            return self.log_path.read_text(encoding="utf-8", errors="replace")[-2000:]
+        except Exception:
+            return ""
+
+    def close(self):
+        try:
+            requests.post(self.base + "/api/service/shutdown", timeout=3)
+        except Exception:
+            pass
+        time.sleep(0.6)
+        try:
+            if self.proc.poll() is None:
+                self.proc.kill()
+        except Exception:
+            pass
+        try:
+            self._log.close()
+        except Exception:
+            pass
+
+
+def _wait_task(base: str, task_id: str, timeout: float = 40.0) -> dict:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        r = requests.get(f"{base}/api/tasks/{task_id}", timeout=5)
+        assert r.status_code == 200, r.text
+        task = r.json()["task"]
+        if task["status"] in ("succeeded", "failed", "cancelled", "interrupted"):
+            return task
+        time.sleep(0.2)
+    raise AssertionError("任务超时未完成")
+
+
+def test_build_task_spec_rules(tmp_path):
+    src = tmp_path / "demo.fcpxml"
+    src.write_text("<fcpxml/>", encoding="utf-8")
+    outdir = tmp_path / "out"
+
+    spec = build_task_spec({"kind": "convert", "input": str(src), "outputDir": str(outdir),
+                            "outputName": "demo", "toFormat": "otio"})
+    assert spec["output"] == str((outdir / "demo.otio").resolve())
+    assert spec["to_format"] == "otio"
+    assert spec["options"]["fcpxml_version"] == "1.7"
+
+    # 自动按扩展名判断格式 + 默认文件名
+    spec = build_task_spec({"kind": "convert", "input": str(src), "outputDir": str(outdir),
+                            "outputName": "x.xml", "toFormat": "auto"})
+    assert spec["to_format"] == "xmeml"
+    assert spec["output"].endswith("x.xml")
+
+    # 不带扩展名时按 toFormat 补全
+    spec = build_task_spec({"kind": "convert", "input": str(src), "outputDir": str(outdir),
+                            "outputName": "plain", "toFormat": "edl"})
+    assert spec["output"].endswith("plain.edl")
+
+    # 空文件名 → 输入名 + 新扩展名
+    spec = build_task_spec({"kind": "convert", "input": str(src), "outputDir": str(outdir),
+                            "outputName": "", "toFormat": "otio"})
+    assert Path(spec["output"]).name == "demo.otio"
+
+    # 重名自动加 _1
+    (outdir / "demo.otio").write_text("x", encoding="utf-8")
+    spec = build_task_spec({"kind": "convert", "input": str(src), "outputDir": str(outdir),
+                            "outputName": "demo.otio", "toFormat": "auto"})
+    assert Path(spec["output"]).name == "demo_1.otio"
+
+    # 覆盖开关
+    spec = build_task_spec({"kind": "convert", "input": str(src), "outputDir": str(outdir),
+                            "outputName": "demo.otio", "toFormat": "auto", "overwrite": True})
+    assert Path(spec["output"]).name == "demo.otio"
+    assert spec["options"]["xml_source"] == "auto"
+    assert "--xml-source" not in build_command(spec)
+
+    # XML 来源软件：手动选择 → 传给 CLI 的 --xml-source
+    spec = build_task_spec({"kind": "convert", "input": str(src), "outputDir": str(outdir),
+                            "outputName": "a.otio", "toFormat": "otio",
+                            "options": {"xmlSource": "resolve"}})
+    assert spec["options"]["xml_source"] == "resolve"
+    cmd = build_command(spec)
+    i = cmd.index("--xml-source")
+    assert cmd[i + 1] == "resolve"
+    # inspect 任务也带 xml_source
+    spec = build_task_spec({"kind": "inspect", "input": str(src), "outputDir": str(outdir),
+                            "options": {"xmlSource": "premiere"}})
+    assert "--xml-source" in build_command(spec)
+    with pytest.raises(ValueError, match="xmlSource"):
+        build_task_spec({"kind": "convert", "input": str(src), "outputDir": str(outdir),
+                         "outputName": "b.otio", "toFormat": "otio",
+                         "options": {"xmlSource": "solidworks"}})
+
+    # 文件名不能带路径分隔符
+    with pytest.raises(ValueError, match="文件名"):
+        build_task_spec({"kind": "convert", "input": str(src), "outputDir": str(outdir),
+                         "outputName": "sub/demo.otio", "toFormat": "auto"})
+
+    # 写 .drp 必须带模板
+    with pytest.raises(ValueError, match="模板"):
+        build_task_spec({"kind": "convert", "input": str(src), "outputDir": str(outdir),
+                         "outputName": "a.drp", "toFormat": "drp"})
+
+    # extract 输出是目录名
+    spec = build_task_spec({"kind": "extract", "input": str(src), "outputDir": str(outdir),
+                            "outputName": ""})
+    assert Path(spec["output"]).name == "demo_extracted"
+
+    # inspect 默认输出 json
+    spec = build_task_spec({"kind": "inspect", "input": str(src), "outputDir": str(outdir)})
+    assert Path(spec["output"]).name == "demo_inspect.json"
+
+    # 不存在的输入
+    with pytest.raises(ValueError, match="输入不存在"):
+        build_task_spec({"kind": "convert", "input": str(tmp_path / "nope.fcpxml"),
+                         "outputDir": str(outdir), "outputName": "a.otio", "toFormat": "otio"})
+
+
+def test_web_ui_e2e(tmp_path):
+    srv = UIServer(tmp_path)
+    try:
+        health = srv.wait_health()
+        first_pid = health["pid"]
+        assert health["ok"] is True
+
+        # 静态页面
+        r = requests.get(srv.base + "/", timeout=5)
+        assert r.status_code == 200 and "otio-bridge" in r.text and "任务列表" in r.text
+        r = requests.get(srv.base + "/static/app.js", timeout=5)
+        assert r.status_code == 200 and "doRestart" in r.text
+        r = requests.get(srv.base + "/static/style.css", timeout=5)
+        assert r.status_code == 200
+
+        # 格式列表与浏览
+        fmts = requests.get(srv.base + "/api/formats", timeout=5).json()
+        names = {f["name"] for f in fmts["formats"]}
+        assert {"otio", "otioz", "fcpxml", "xmeml", "drt", "drp", "edl", "aaf", "jypack"} <= names
+        br = requests.get(srv.base + "/api/browse", params={"path": str(tmp_path)}, timeout=5).json()
+        assert Path(br["path"]).resolve() == tmp_path.resolve()
+
+        # XML 来源自动识别接口
+        prem = tmp_path / "premiere_export.xml"
+        prem.write_text(
+            '<?xml version="1.0"?><xmeml version="4"><sequence id="s"><name>P</name>'
+            '<rate><timebase>25</timebase><ntsc>FALSE</ntsc></rate><media><video><track>'
+            '<clipitem id="c1"><name>a.mp4</name><start>0</start><end>25</end><in>0</in><out>25</out>'
+            '<pproTicksIn>254016000000</pproTicksIn></clipitem></track></video></media>'
+            '</sequence></xmeml>', encoding="utf-8")
+        det = requests.get(srv.base + "/api/detect", params={"path": str(prem)}, timeout=5).json()
+        assert det["app"] == "premiere" and det["confidence"] == "high"
+        r = requests.get(srv.base + "/api/detect", params={"path": str(tmp_path / "nope.xml")}, timeout=5)
+        assert r.status_code == 400
+
+        # 准备输入
+        src = tmp_path / "in" / "demo.fcpxml"
+        write_timeline(make_sample_timeline(), src, "fcpxml")
+        out_dir = tmp_path / "out"
+
+        # 1) 转换任务：指定输出目录 + 文件名
+        payload = {"kind": "convert", "input": str(src), "outputDir": str(out_dir),
+                   "outputName": "result", "toFormat": "otio"}
+        r = requests.post(srv.base + "/api/tasks", json=payload, timeout=5)
+        assert r.status_code == 201, r.text
+        task = r.json()["task"]
+        assert task["output"] == str((out_dir / "result.otio").resolve())
+        done = _wait_task(srv.base, task["id"])
+        assert done["status"] == "succeeded", done
+        assert done["output_exists"] is True
+        assert Path(done["output"]).is_file()
+        assert '"ok": true' in done["log"]
+        assert "任务完成" in done["log"]
+
+        # 2) 同名再建一个（不覆盖）→ 自动 _1
+        r = requests.post(srv.base + "/api/tasks", json=payload, timeout=5)
+        assert r.status_code == 201
+        done2 = _wait_task(srv.base, r.json()["task"]["id"])
+        assert done2["status"] == "succeeded"
+        assert Path(done2["output"]).name == "result_1.otio"
+        assert Path(done2["output"]).is_file()
+
+        # 3) inspect 任务：输出写到指定文件
+        payload = {"kind": "inspect", "input": str(src), "outputDir": str(out_dir),
+                   "outputName": "summary.json"}
+        r = requests.post(srv.base + "/api/tasks", json=payload, timeout=5)
+        assert r.status_code == 201
+        t3 = _wait_task(srv.base, r.json()["task"]["id"])
+        assert t3["status"] == "succeeded", t3
+        summary = json.loads(Path(t3["output"]).read_text(encoding="utf-8"))
+        assert summary["track_count"] == 3
+
+        # 4) 参数错误返回 400
+        r = requests.post(srv.base + "/api/tasks", json={"kind": "convert", "input": str(tmp_path / "missing.otio"),
+                                                         "outputDir": str(out_dir)}, timeout=5)
+        assert r.status_code == 400 and "输入不存在" in r.json()["error"]
+        r = requests.post(srv.base + "/api/tasks", json={"kind": "convert", "input": str(src),
+                                                         "outputDir": str(out_dir), "outputName": "a/b.otio"}, timeout=5)
+        assert r.status_code == 400
+
+        # 任务列表
+        lst = requests.get(srv.base + "/api/tasks", timeout=5).json()
+        assert len(lst["tasks"]) == 3
+        assert "log" not in lst["tasks"][0]  # 列表不带日志
+
+        # 5) 重启服务：新 PID、同一端口、任务仍在
+        r = requests.post(srv.base + "/api/service/restart", json={}, timeout=5)
+        assert r.status_code == 200 and r.json()["new_pid"] != first_pid
+        deadline = time.time() + 30
+        new_pid = None
+        while time.time() < deadline:
+            try:
+                h = requests.get(srv.base + "/api/health", timeout=2).json()
+                if h["pid"] != first_pid:
+                    new_pid = h["pid"]
+                    break
+            except Exception:
+                pass
+            time.sleep(0.3)
+        assert new_pid is not None, srv.log_text()
+        lst = requests.get(srv.base + "/api/tasks", timeout=5).json()
+        assert len(lst["tasks"]) == 3
+        assert all(t["status"] == "succeeded" for t in lst["tasks"])
+
+        # 6) 关闭服务：整个进程退出，端口不可用
+        r = requests.post(srv.base + "/api/service/shutdown", json={}, timeout=5)
+        assert r.status_code == 200
+        deadline = time.time() + 10
+        down = False
+        while time.time() < deadline:
+            try:
+                requests.get(srv.base + "/api/health", timeout=1)
+            except Exception:
+                down = True
+                break
+            time.sleep(0.2)
+        assert down, "关闭服务后端口仍可访问"
+    finally:
+        srv.close()
+        # 重启出来的新进程如果还活着，按 PID 结束
+        try:
+            h = requests.get(srv.base + "/api/health", timeout=1).json()
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/F", "/PID", str(h["pid"])], capture_output=True)
+            else:
+                os.kill(h["pid"], 15)
+        except Exception:
+            pass
+
+
+def test_static_ui_target_format_and_xml_only_preview():
+    """UI：直接选目标格式（无 OTIO 模式滑块）；仅 XML 输入才显示来源选择并预览。"""
+    static = ROOT / "otio_bridge" / "web" / "static"
+    html = (static / "index.html").read_text(encoding="utf-8")
+    js = (static / "app.js").read_text(encoding="utf-8")
+    assert 'id="f-mode"' not in html and "转换模式" not in html
+    assert 'id="f-to"' in html and "目标格式" in html
+    assert 'id="wrap-xmlsrc"' in html and "field hidden\" id=\"wrap-xmlsrc\"" in html
+    assert 'id="f-xml-preview"' in html and 'id="f-input-hint"' in html and 'id="f-compat"' in html
+    assert 'id="wrap-jypack"' in html and 'id="jp-media"' in html
+    assert 'data-browse="dir" data-target="f-input"' in html
+    assert "can_write" in js and "SOURCE_ONLY_FORMATS" in js
+    assert "/api/preview" in js and "renderXmlVisibility" in js and "renderCompatHint" in js
+    assert "runPreview" in js and "syncTargetOptions" in js
+
+
+def test_media_relink_modal_and_plan_api_present():
+    """素材链接弹窗与 /api/media/plan 接口的静态检查。"""
+    static = ROOT / "otio_bridge" / "web" / "static"
+    html = (static / "index.html").read_text(encoding="utf-8")
+    js = (static / "app.js").read_text(encoding="utf-8")
+    server_py = (ROOT / "otio_bridge" / "web" / "server.py").read_text(encoding="utf-8")
+    assert 'id="relink-modal"' in html and 'id="relink-continue"' in html and 'id="relink-add-dir"' in html
+    assert "/api/media/plan" in js and "prepareMediaPack" in js and "mediaMap" in js
+    assert "relinkDirs" in js and "手动选择文件" in js
+    assert "/api/media/plan" in server_py
+    assert "media_map" in server_py and "relink_dirs" in server_py
+
+
+def test_native_picker_fills_input_target():
+    """原生选择器返回后必须把路径回填到对应输入框（含文件夹 / 文件）。"""
+    js = (ROOT / "otio_bridge" / "web" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "browse.target = targetId;" in js
+    assert "setTargetValue(r.path, targetId);" in js
+    # 输入框同时有「选择文件」「选文件夹」两个入口（DRA / 剪映草稿是文件夹，DRP / DRT 是文件）
+    html = (ROOT / "otio_bridge" / "web" / "static" / "index.html").read_text(encoding="utf-8")
+    assert 'data-browse="file" data-target="f-input"' in html
+    assert 'data-browse="dir" data-target="f-input"' in html

@@ -1,0 +1,4 @@
+opentimelineio>=0.17
+lxml>=4.9
+pyaaf2>=1.7
+cryptography>=41
