@@ -13,7 +13,7 @@ HANDLERS = {
         read=otio_json.read, write=otio_json.write,
     ),
     "otioz": FormatHandler(
-        "otioz", "OTIOZ 交换包（剪映 OTIO 协议）", (".otioz",),
+        "otioz", "OTIOZ 交换包（官方标准 / 剪映优化）", (".otioz",),
         read=otio_json.read, write=otio_json.write,
     ),
     "fcpxml": FormatHandler(

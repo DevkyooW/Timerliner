@@ -112,6 +112,11 @@
           <small id="f-compat" class="hint"></small>
         </label>
 
+        <div class="field hidden" id="wrap-jianying">
+          <label class="check"><input type="checkbox" id="f-jianying" checked> 剪映优化</label>
+          <small id="f-jianying-hint" class="hint">勾选：按剪映 OTIO 开放草稿协议使用剪映支持的字段和格式；不勾选：按 OTIOZ 官方公开标准匹配、转换，应转尽转</small>
+        </div>
+
         <label class="field">
           <span>输出地址（目录）</span>
           <div class="row">
@@ -132,7 +137,7 @@
             <label class="field">
               <span>帧率 fps（EDL 读取 / OTIOZ 输出时间线帧率）</span>
               <input id="f-fps" type="number" step="0.001" min="1" max="240" placeholder="自动">
-              <small class="hint">留空自动。转 OTIOZ 时按此帧率统一时间线并写入剪映草稿帧率</small>
+              <small class="hint">留空自动。转 OTIOZ 时按此帧率统一时间线（剪映优化时写入剪映草稿帧率）</small>
             </label>
             <label class="field">
               <span>时间线序号（drt / drp 多条时）</span>

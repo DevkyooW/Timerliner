@@ -1,9 +1,11 @@
-"""OTIO (.otio) 与剪映 OTIOZ (.otioz) 的读写。
+"""OTIO (.otio) 与 OTIOZ (.otioz) 的读写。
 
-OTIOZ 约定（剪映专业版 OTIO 开放草稿协议）：
-  - ZIP 根目录直接包含 content.otio（UTF-8 JSON，根对象 Timeline.1）
-  - 包内媒体放 media/ 下，target_url 为相对 ZIP 根的路径
-  - 可选的 extra/aigc_info.json、extra/account.json
+OTIOZ 双层约定：
+  - 官方公开标准（opts.jianying=False）：version.txt + content.otio + media/，
+    完整保留 OpenTimelineIO 标准表达（effects / transitions / markers / metadata 等），应转尽转；
+  - 剪映优化（opts.jianying=True，默认）：在官方包结构之上按剪映专业版 OTIO
+    开放草稿协议裁剪 / 收敛字段（补全 canvas、material_id、speed，移除不支持字段），
+    可选 extra/aigc_info.json、extra/account.json。
 """
 from __future__ import annotations
 
@@ -790,16 +792,17 @@ def write_otioz(timeline, path, opts: Options | None = None):
     explicit_fps = opts.out_fps or opts.fps
     # 时间线帧率：显式 --fps > 时间线 metadata hint > 片段 rate（见 timeline_rate）。
     target_rate = fps_fraction(explicit_fps) if explicit_fps else timeline_rate(timeline)
-    md = payload_obj.get("metadata") if isinstance(payload_obj, dict) else None
-    if not isinstance(md, dict):
-        md = {}
-        payload_obj["metadata"] = md
-    ob = md.get("otio_bridge")
-    if not isinstance(ob, dict):
-        ob = {}
-        md["otio_bridge"] = ob
 
     if opts.jianying:
+        # 剪映优化专属的兼容记录；标准 OTIOZ 不注入任何自定义元数据
+        md = payload_obj.get("metadata") if isinstance(payload_obj, dict) else None
+        if not isinstance(md, dict):
+            md = {}
+            payload_obj["metadata"] = md
+        ob = md.get("otio_bridge")
+        if not isinstance(ob, dict):
+            ob = {}
+            md["otio_bridge"] = ob
         # ---- 剪映优化：按剪映 OTIO 协议裁剪 / 收敛 ----
         ob["rate"] = f"{target_rate.numerator}/{target_rate.denominator}"
         _strip_unsupported_otioz_keys(payload_obj)
@@ -820,32 +823,26 @@ def write_otioz(timeline, path, opts: Options | None = None):
         if approx_warnings:
             ob["otioz_approx"] = approx_warnings
     else:
-        # ---- 标准 OTIOZ：完整保留 OTIO 表达（effects / transitions / markers / metadata /
-        # global_start_time / 媒体 available_range 原样），不做任何剪映专属裁剪 ----
-        stats = {"rescaled": 0}
+        # ---- 标准 OTIOZ：按 OpenTimelineIO 官方公开标准，应转尽转 ----
+        # 完整保留 effects / transitions / markers / metadata / global_start_time /
+        # 媒体 available_range 与原始帧率，不写入任何剪映专属字段或裁剪。
         if explicit_fps:
             # 只有显式指定 fps 时才统一轨道时间；媒体引用的 available_range 保持素材自身帧率
             tracks_obj = payload_obj.get("tracks")
             if isinstance(tracks_obj, (dict, list)):
-                stats = _conform_time_rate(
+                _conform_time_rate(
                     tracks_obj, target_rate, skip=("media_references", "media_reference"))
             gst = payload_obj.get("global_start_time")
             if isinstance(gst, dict):
                 _conform_time_rate(gst, target_rate)
-            ob["rate"] = f"{target_rate.numerator}/{target_rate.denominator}"
-            ob["otioz_timeline_rate"] = {
-                "fps": round(float(target_rate), 6),
-                "source": "fps",
-                "rescaled_times": stats["rescaled"],
-            }
 
     payload = json.dumps(payload_obj, ensure_ascii=False, indent=2)
     with zipfile.ZipFile(p, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr(OTIOZ_CONTENT, payload.encode("utf-8"))
-        if opts.jianying:
-            z.writestr("version.txt", "1.0.0")
+        # 官方 OTIOZ 包结构：version.txt + content.otio + media/（媒体按官方约定不压缩）
+        z.writestr("version.txt", "1.0.0", compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr(OTIOZ_CONTENT, payload.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
         for arc, src in media_files.items():
-            z.write(src, arc)
+            z.write(src, arc, compress_type=zipfile.ZIP_STORED)
 
 
 def read(path, opts: Options | None = None):

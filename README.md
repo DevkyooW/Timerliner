@@ -42,7 +42,7 @@ python -m timerliner convert input.fcpxml output.otio
 | 3.5 | **PRPROJ**（Adobe Premiere Pro 工程 `.prproj`） | 读 / 写（写出为实验性，gzip XML 对象图） |
 | 4 | **EDL**（CMX3600，兼容 `.edr` 扩展名）与 **AAF**（基础 Composition，pyaaf2） | 读 / 写 |
 | 5 | **JYPACK / 剪映草稿**（`.jypack`、剪映工程草稿文件夹含加密草稿离线解密、`draft_content.json`）读取与 **XML 提取** | 读 / 提取（只读来源） |
-| 附 | **OTIO / OTIOZ**（含剪映专业版 OTIO 开放草稿协议） | 读 / 写 |
+| 附 | **OTIO / OTIOZ**（官方标准 / 剪映优化双模式） | 读 / 写 |
 
 > 关于 **EDR**：公开资料中没有名为 EDR 的时间线标准，本工具按 **EDL（CMX3600）** 处理并接受 `.edr` 扩展名。
 > 如果你指的是另一种格式，请告知样例文件即可扩展适配器。
@@ -129,7 +129,7 @@ python -m timerliner ui --stop
 | `--jypack-timeline` | JYPACK 多时间线：`0/1/…` 选一条，`all` 全部导出（`jypack xml` 用 `--timeline`） |
 | `--extract-media` | JYPACK 输入时，把所选时间线用到的素材输出到输出同目录的 `<时间线名>_clips/` |
 | `--approx` | 实验性近似转换：变速曲线→常量变速、轨道 / 时间线标记→片段标记、不对称转场→对称（写 `.otioz` 剪映优化时生效） |
-| `--no-jianying` | 写 `.otioz` 时不做剪映协议裁剪，输出标准 OTIOZ（完整保留 effects / transitions / markers / metadata） |
+| `--no-jianying` | 写 `.otioz` 时关闭剪映优化，按 OTIOZ 官方公开标准应转尽转（完整保留 effects / transitions / markers / metadata / 原帧率，不注入剪映专属字段） |
 
 ## Python API
 
@@ -170,6 +170,8 @@ macOS 脚本解释器优先级：`TIMERLINER_PYTHON` > 项目内 `.venv/bin/pyth
 - **直接选目标格式**：不再区分 OTIO 方向，输出格式下拉直接列出全部可写格式（otio / otioz / fcpxml / xmeml / prproj / drt / drp / dra / edl / aaf）；
   JYPACK 与剪映草稿文件夹是只读来源格式，不出现在目标格式里。选择输入文件后会立即识别格式（`/api/detect`）并自动给出提示，
   源与目标同格式、写 `.drp` 缺模板、EDL 无帧率等不兼容/注意事项会显示在目标格式下方。
+- **目标格式选 `otioz` 时出现「剪映优化」勾选框**（默认勾选）：勾选后使用剪映支持的字段和格式（按剪映 OTIO 开放草稿协议裁剪，可直接导入剪映专业版）；
+  不勾选则按 OTIOZ 官方公开标准匹配、转换、应转尽转（保留 `effects` / 转场 / 标记 / 元数据 / 原帧率，不注入剪映专属字段，对应 `--no-jianying`）。
 - **XML 来源选择仅在输入为 XML 时显示**：输入 `.xml` / `.fcpxml` 才出现「XML 来源软件」（默认自动判断），
   判断完成后立即调用 `/api/preview` 显示解析预览（时间线名、fps、轨数、片段数、转场、将映射/丢弃的项）。
 - **输入文件 / 剪映草稿文件夹**：提供「选择文件」与「选文件夹」两个原生按钮，剪映草稿文件夹
@@ -277,12 +279,21 @@ macOS 脚本解释器优先级：`TIMERLINER_PYTHON` > 项目内 `.venv/bin/pyth
 
 ## 格式说明与边界
 
-### OTIO / OTIOZ（剪映 OTIO 协议）
+### OTIO / OTIOZ（官方标准 / 剪映优化）
 
-- `.otioz`：ZIP 根目录必须直接有 `content.otio`；可带 `media/`、`extra/aigc_info.json`、`extra/account.json`。
+- `.otioz`：按 OpenTimelineIO 官方公开标准打包，ZIP 根目录含 `version.txt`（`1.0.0`）与 `content.otio`，媒体放 `media/`
+  且 `target_url` 用包内相对路径（POSIX `/`）；剪映模式下可带 `extra/aigc_info.json`、`extra/account.json`。
+- **两种写出模式**（UI 目标格式选 `otioz` 时由「剪映优化」勾选框控制，CLI 对应 `--no-jianying`）：
+  - **剪映优化（默认勾选）**：使用剪映支持的字段和格式，按剪映专业版 OTIO 开放草稿协议裁剪 / 收敛，保证导入剪映可用；
+  - **标准 OTIOZ（不勾选）**：按 OTIOZ 官方公开标准匹配、转换、应转尽转——完整保留 OpenTimelineIO 的标准表达
+    （`effects`、`Transition`、`Marker`、`global_start_time`、`metadata`、媒体 `available_range` 与各素材原帧率），
+    不写入 `metadata.jianying` 或任何剪映兼容记录；显式指定 fps 时只重算轨道时间，媒体自身帧率不动。
+- 读取兼容手册示例的 `Clip.1` + `media_reference`、`MissingReference.1` 文字素材。
+
+以下剪映专属裁剪规则**仅在勾选「剪映优化」时生效**（不勾选时均不执行）：
+
 - 写 `.otioz` 时自动补全剪映要求的最小字段：`Timeline.metadata.jianying.canvas`、每个素材的
   `metadata.jianying.material_id`；OTIO 0.18 输出 `Clip.2`（协议支持 Clip.1/Clip.2）。
-- 读取兼容手册示例的 `Clip.1` + `media_reference`、`MissingReference.1` 文字素材。
 - 写 `.otioz` 时移除 OTIO 0.18 序列化出的 `color` 字段（剪映协议 V1.0.0 无此字段，导入会报「不支持color」），
   并移除 `effects` 字段（剪映对标准 OTIO `effects` 整字段拒绝，报「不支持effects」）。**固定变速**转写到协议字段
   `Clip.metadata.jianying.speed`（0.1～100）；协议 4.4 要求 `source_range.duration` 是变速前源长度，所以写时

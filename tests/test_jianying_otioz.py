@@ -530,3 +530,88 @@ def test_cli_xml_to_otioz_fps_is_output_rate_not_read_override(tmp_path):
     sr = doc["tracks"]["children"][0]["children"][0]["source_range"]
     assert sr["duration"] == {"OTIO_SCHEMA": "RationalTime.1", "value": 75, "rate": 25}
     assert doc["metadata"]["otio_bridge"]["otioz_timeline_rate"]["source"] == "fps"
+
+
+def test_standard_otioz_keeps_everything_and_official_bundle(tmp_path):
+    """不勾选剪映优化：按 OTIOZ 官方公开标准应转尽转，完整保留标准字段、不注入剪映专属元数据。"""
+    import opentimelineio as otio
+    from timerliner.otio_utils import new_clip, new_gap, new_track, set_timeline_rate
+
+    tl = otio.schema.Timeline(name="标准 OTIOZ")
+    set_timeline_rate(tl, 25)
+    tl.metadata["custom"] = {"project": "A"}
+    v = new_track("V1", "Video")
+    c1 = new_clip("A.mp4", rate=25, start=0, duration=50, url="media/A.mp4")
+    c1.effects.append(otio.schema.LinearTimeWarp(name="Speed", time_scalar=2.0))
+    c1.markers.append(otio.schema.Marker(name="M1", marked_range=otio.opentime.TimeRange(
+        otio.opentime.RationalTime(10, 25), otio.opentime.RationalTime(5, 25))))
+    c1.media_reference.available_range = otio.opentime.TimeRange(
+        otio.opentime.RationalTime(0, 30), otio.opentime.RationalTime(120, 30))
+    c2 = new_clip("B.mp4", rate=30, start=0, duration=90, url="media/B.mp4")
+    tr = otio.schema.Transition(
+        name="Cross Dissolve",
+        transition_type=otio.schema.TransitionTypes.SMPTE_Dissolve,
+        in_offset=otio.opentime.RationalTime(12, 25),
+        out_offset=otio.opentime.RationalTime(12, 25),
+    )
+    v.append(c1)
+    v.append(tr)
+    v.append(c2)
+    v.append(new_gap(25, 25))
+    tl.tracks.append(v)
+    tl.global_start_time = otio.opentime.RationalTime(100, 25)
+
+    out = tmp_path / "standard.otioz"
+    write_timeline(tl, out, "otioz", Options(jianying=False, copy_media=False))
+
+    with zipfile.ZipFile(out) as z:
+        assert z.read("version.txt").decode("utf-8") == "1.0.0"
+        doc = json.loads(z.read("content.otio").decode("utf-8"))
+    text = json.dumps(doc, ensure_ascii=False)
+    assert "LinearTimeWarp.1" in text
+    assert "Transition.1" in text
+    assert "Marker.2" in text
+    assert '"effects"' in text
+    assert doc["metadata"]["custom"] == {"project": "A"}
+    assert "otioz_timeline_rate" not in (doc["metadata"].get("otio_bridge") or {})
+    assert "jianying" not in doc["metadata"]
+    assert doc["global_start_time"] == {"OTIO_SCHEMA": "RationalTime.1", "value": 100, "rate": 25}
+    kids = doc["tracks"]["children"][0]["children"]
+    assert [k["OTIO_SCHEMA"] for k in kids] == ["Clip.2", "Transition.1", "Clip.2", "Gap.1"]
+    assert kids[0]["source_range"]["duration"]["rate"] == 25
+    assert kids[2]["source_range"]["duration"]["rate"] == 30
+    ref = kids[0]["media_references"]["DEFAULT_MEDIA"]
+    assert ref["available_range"]["duration"]["rate"] == 30
+
+    # 标准 OTIOZ 可被官方适配器直接读出，且回读后信息不丢
+    tl2 = read_timeline(out, "otioz")
+    assert isinstance(tl2.tracks[0][0].effects[0], otio.schema.LinearTimeWarp)
+    assert isinstance(tl2.tracks[0][1], otio.schema.Transition)
+    assert len(tl2.tracks[0][0].markers) == 1
+    assert tl2.metadata["custom"]["project"] == "A"
+
+
+def test_standard_otioz_fps_keeps_media_available_range(tmp_path):
+    """标准 OTIOZ 指定 fps 时只统一轨道时间，媒体 available_range 原速率不动、不写自定义元数据。"""
+    import opentimelineio as otio
+    from timerliner.otio_utils import new_clip, new_track, set_timeline_rate
+
+    tl = otio.schema.Timeline(name="标准 fps")
+    set_timeline_rate(tl, 25)
+    v = new_track("V1", "Video")
+    c = new_clip("A.mp4", rate=25, start=25, duration=50, url="media/A.mp4")  # 2 秒
+    c.media_reference.available_range = otio.opentime.TimeRange(
+        otio.opentime.RationalTime(0, 30), otio.opentime.RationalTime(120, 30))
+    v.append(c)
+    tl.tracks.append(v)
+
+    out = tmp_path / "std_fps.otioz"
+    write_timeline(tl, out, "otioz", Options(jianying=False, fps=30, copy_media=False))
+    with zipfile.ZipFile(out) as z:
+        assert z.read("version.txt").decode("utf-8") == "1.0.0"
+        doc = json.loads(z.read("content.otio").decode("utf-8"))
+    k = doc["tracks"]["children"][0]["children"][0]
+    assert k["source_range"]["duration"] == {"OTIO_SCHEMA": "RationalTime.1", "value": 60, "rate": 30}
+    ref = k["media_references"]["DEFAULT_MEDIA"]
+    assert ref["available_range"]["duration"]["rate"] == 30
+    assert "otioz_timeline_rate" not in ((doc.get("metadata") or {}).get("otio_bridge") or {})

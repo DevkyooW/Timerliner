@@ -13,7 +13,7 @@
 | 4 | **PRPROJ**（Premiere Pro 工程） | 读 / 写 | 读扁平对象图（gzip XML）；写为实验性（未在真实 PR 中验证打开效果） |
 | 5 | **EDL（CMX3600）/ EDR** | 读 / 写 | 支持 `TITLE`/`FCM`/事件行/`* FROM CLIP NAME:`/音频通道/`AA`；`.edr` 按 EDL 处理；读取用 `--fps` |
 | 6 | **AAF**（pyaaf2，基础 Composition） | 读 / 写 | 视频/音频轨、SourceClip/Filler、MasterMob/SourceMob、`NetworkLocator` |
-| 7 | **OTIO / OTIOZ** | 读 / 写 | OTIOZ 自动补剪映协议最小字段：去掉剪映不认的 `color` / `effects` 字段（固定变速转写到 `metadata.jianying.speed`，FreezeFrame / 曲线变速丢弃并记入 metadata），丢弃无剪映原生 `metadata.jianying.resource` 的转场（记入 dropped_transitions），按协议收敛 canvas.ratio / version / material_id / speed 取值，Stack/Track 非空标记丢弃，同一素材复用 material_id，写 version.txt；默认自动找回原始素材封装进 `media/`（缺失时 UI 弹素材链接框）；写 OTIOZ 时把所有 RationalTime 统一到时间线帧率（高级选项 fps 可覆盖），保证剪映草稿帧率正确 |
+| 7 | **OTIO / OTIOZ** | 读 / 写 | 目标格式选 `otioz` 时出现「剪映优化」勾选框（默认勾选；CLI 对应 `--no-jianying`）：**勾选**使用剪映支持的字段和格式，自动补剪映协议最小字段，去掉剪映不认的 `color` / `effects` 字段（固定变速转写到 `metadata.jianying.speed`，FreezeFrame / 曲线变速丢弃并记入 metadata），丢弃无剪映原生 `metadata.jianying.resource` 的转场（记入 dropped_transitions），按协议收敛 canvas.ratio / version / material_id / speed 取值，Stack/Track 非空标记丢弃，同一素材复用 material_id，把所有 RationalTime 统一到时间线帧率（高级选项 fps 可覆盖），保证剪映草稿帧率正确；**不勾选**按 OTIOZ 官方公开标准匹配、转换、应转尽转，完整保留 `effects` / 转场 / 标记 / metadata / global_start_time / 媒体 available_range 与原帧率，不注入剪映专属字段。两种模式均写官方 `version.txt` + `content.otio`，并默认自动找回原始素材封装进 `media/`（缺失时 UI 弹素材链接框） |
 | 8 | **JYPACK / 剪映草稿文件夹** | 只读来源 | 解码 JY/ZIP 容器；内置剪映 6.0+ 加密草稿离线解密；可提取 XML |
 
 **全互通**：除只读来源（JYPACK、剪映草稿文件夹）外，所有可写格式两两互转（经 OTIO 中枢）。不再有“OTIO 模式”开关，直接选目标格式即可。

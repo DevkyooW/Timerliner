@@ -313,6 +313,9 @@ def test_static_ui_target_format_and_xml_only_preview():
     assert 'id="f-xml-preview"' in html and 'id="f-input-hint"' in html and 'id="f-compat"' in html
     assert 'id="wrap-jypack"' in html and 'id="jp-media"' in html
     assert 'data-browse="dir" data-target="f-input"' in html
+    # OTIOZ 专属「剪映优化」勾选框
+    assert 'id="wrap-jianying"' in html and 'id="f-jianying"' in html and "剪映优化" in html
+    assert "syncJianyingCheckbox" in js and "jianyingOptimize" in js
     assert "can_write" in js and "SOURCE_ONLY_FORMATS" in js
     assert "/api/preview" in js and "renderXmlVisibility" in js and "renderCompatHint" in js
     assert "runPreview" in js and "syncTargetOptions" in js
@@ -340,3 +343,23 @@ def test_native_picker_fills_input_target():
     html = (ROOT / "src" / "timerliner" / "web" / "static" / "index.html").read_text(encoding="utf-8")
     assert 'data-browse="file" data-target="f-input"' in html
     assert 'data-browse="dir" data-target="f-input"' in html
+
+
+def test_otioz_jianying_optimize_option_wiring(tmp_path):
+    """OTIOZ 剪映优化勾选状态贯通 spec → CLI（--no-jianying）。"""
+    src = tmp_path / "demo.fcpxml"
+    src.write_text("<fcpxml/>", encoding="utf-8")
+    base = {"kind": "convert", "input": str(src), "outputDir": str(tmp_path / "out"),
+            "outputName": "out.otioz", "toFormat": "otioz"}
+
+    spec = build_task_spec(base)
+    assert spec["options"]["jianying"] is True
+    assert "--no-jianying" not in build_command(spec)
+
+    spec = build_task_spec({**base, "options": {"jianyingOptimize": False}})
+    assert spec["options"]["jianying"] is False
+    assert "--no-jianying" in build_command(spec)
+
+    spec = build_task_spec({**base, "options": {"jianyingOptimize": True}})
+    assert spec["options"]["jianying"] is True
+    assert "--no-jianying" not in build_command(spec)

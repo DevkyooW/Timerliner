@@ -756,8 +756,24 @@
       if (cand) sel.value = cand.value;
     }
     syncPackCheckbox();
+    syncJianyingCheckbox();
     renderCompatHint();
     updatePreview();
+  }
+
+  // 仅目标为 OTIOZ 时显示「剪映优化」勾选框，随勾选状态切换说明
+  function syncJianyingCheckbox() {
+    const wrap = $("#wrap-jianying");
+    const kind = $("#f-kind") ? $("#f-kind").value : "convert";
+    const to = $("#f-to") ? $("#f-to").value : "";
+    if (wrap) wrap.classList.toggle("hidden", !(kind === "convert" && to === "otioz"));
+    const hint = $("#f-jianying-hint");
+    const box = $("#f-jianying");
+    if (hint && box) {
+      hint.textContent = box.checked
+        ? "勾选：使用剪映支持的字段和格式（按剪映 OTIO 开放草稿协议裁剪，可直接导入剪映专业版）"
+        : "不勾选：按 OTIOZ 官方公开标准匹配、转换，应转尽转（完整保留 effects / 转场 / 标记 / 元数据 / 原帧率）";
+    }
   }
 
   // 目标为 OTIOZ / DRA 时默认勾选「封包素材」（用户可手动取消）
@@ -800,14 +816,18 @@
       }
     }
     if (target === "otioz") {
+      const jy = $("#f-jianying") ? $("#f-jianying").checked : true;
+      bits.push(jy
+        ? "剪映优化：按剪映 OTIO 协议裁剪字段与格式"
+        : "标准 OTIOZ：按官方公开标准应转尽转，完整保留标准字段");
       const copy = $("#f-copy") ? $("#f-copy").checked : true;
       bits.push(copy
-        ? "将自动找回原始素材并封包进 OTIOZ 的 media/（协议要求包内相对路径；缺失时弹出素材链接）"
-        : "未勾选封包：只写 content.otio，本地绝对路径素材在剪映里会离线");
+        ? "将自动找回原始素材并封包进 OTIOZ 的 media/（包内相对路径；缺失时弹出素材链接）"
+        : "未勾选封包：只写 content.otio，本地绝对路径素材在导入端可能离线");
       const fpsVal = $("#f-fps") ? $("#f-fps").value.trim() : "";
       bits.push(fpsVal
         ? "时间线帧率按高级选项 fps = " + fpsVal + " 统一写入"
-        : "时间线帧率取输入时间线（高级选项 fps 可覆盖）");
+        : (jy ? "时间线帧率取输入时间线（剪映优化会统一所有时间值）" : "保留输入时间线各素材原帧率（高级选项 fps 可覆盖）"));
     }
     el.textContent = bits.join(" · ");
   }
@@ -815,6 +835,7 @@
   function syncFormVisibility() {
     const kind = $("#f-kind").value;
     $("#wrap-to").classList.toggle("hidden", kind !== "convert");
+    syncJianyingCheckbox();
     $("#wrap-copy").classList.toggle("hidden", kind !== "convert");
     $("#wrap-nomedia").classList.toggle("hidden", kind !== "extract");
     renderFormatHint();
@@ -881,6 +902,7 @@
         templateDrp: $("#f-template").value.trim() || null,
         baseDir: $("#f-basedir").value.trim() || null,
         copyMedia: $("#f-copy").checked,
+        jianyingOptimize: $("#f-jianying") ? $("#f-jianying").checked : true,
         noMedia: $("#f-nomedia").checked,
       },
     };
@@ -1312,7 +1334,8 @@
       el.addEventListener("input", updatePreview);
       el.addEventListener("change", updatePreview);
     }
-    $("#f-to").addEventListener("change", () => { syncPackCheckbox(); renderCompatHint(); updatePreview(); });
+    $("#f-to").addEventListener("change", () => { syncPackCheckbox(); syncJianyingCheckbox(); renderCompatHint(); updatePreview(); });
+    $("#f-jianying").addEventListener("change", () => { syncJianyingCheckbox(); renderCompatHint(); });
     $("#f-copy").addEventListener("change", renderCompatHint);
     $("#f-fps").addEventListener("input", renderCompatHint);
     $("#f-fps").addEventListener("change", renderCompatHint);

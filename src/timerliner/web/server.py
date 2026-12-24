@@ -196,6 +196,16 @@ def build_task_spec(payload: dict) -> dict:
         if copy_val is None:
             copy_val = to_fmt in ("otioz", "dra")
         options["copy_media"] = bool(copy_val)
+        # 剪映优化（OTIOZ 专属）：默认勾选；不勾选则按 OTIOZ 官方公开标准应转尽转
+        if "jianyingOptimize" in raw_opts:
+            jy_val = _as_bool(raw_opts.get("jianyingOptimize"))
+        elif "jianying" in raw_opts:
+            jy_val = _as_bool(raw_opts.get("jianying"))
+        elif "noJianying" in raw_opts:
+            jy_val = not _as_bool(raw_opts.get("noJianying"))
+        else:
+            jy_val = True
+        options["jianying"] = bool(jy_val)
         # 素材重链：额外搜索目录 + 弹窗里用户确认的 {原媒体标识: 本地路径}
         dirs = raw_opts.get("relinkDirs") or raw_opts.get("relink_dirs") or []
         if isinstance(dirs, str):
@@ -328,6 +338,8 @@ def build_command(spec: dict) -> list[str]:
             cmd += ["--copy-media"]
         elif spec.get("to_format") in ("otioz", "dra"):
             cmd += ["--no-copy-media"]
+        if o.get("jianying") is False:
+            cmd += ["--no-jianying"]
         for d in o.get("relink_dirs") or []:
             cmd += ["--relink-dir", str(d)]
         if o.get("media_map"):
