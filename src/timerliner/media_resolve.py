@@ -15,6 +15,8 @@ import json
 import os
 import shutil
 import subprocess
+import threading
+import time
 from dataclasses import replace
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -35,6 +37,49 @@ ALL_MEDIA_EXTS = VIDEO_EXTS | AUDIO_EXTS | IMAGE_EXTS
 MAX_SCAN_FILES = 20000
 MAX_CANDIDATES = 5
 _PROBE_CACHE: dict[tuple, dict | None] = {}
+
+# ---------------------------------------------------------------------------
+# 扫描 / 探测进度（Web UI 搜索文件夹时转圈并显示实时数量）
+# ---------------------------------------------------------------------------
+
+_PROGRESS_LOCK = threading.Lock()
+_PROGRESS = {"runs": 0, "phase": "", "dir": "", "scanned": 0, "probed": 0, "started": 0.0}
+
+
+def begin_progress() -> None:
+    """开始一次素材计划：没有其它任务在跑时清零计数。"""
+    with _PROGRESS_LOCK:
+        if _PROGRESS["runs"] == 0:
+            _PROGRESS.update({"phase": "", "dir": "", "scanned": 0, "probed": 0, "started": time.time()})
+        _PROGRESS["runs"] += 1
+
+
+def end_progress() -> None:
+    with _PROGRESS_LOCK:
+        _PROGRESS["runs"] = max(0, _PROGRESS["runs"] - 1)
+        if _PROGRESS["runs"] == 0:
+            _PROGRESS["phase"] = ""
+
+
+def progress_snapshot() -> dict:
+    with _PROGRESS_LOCK:
+        snap = dict(_PROGRESS)
+    snap["active"] = snap.pop("runs") > 0
+    snap["elapsed"] = round(time.time() - snap["started"], 2) if snap["started"] else 0.0
+    return snap
+
+
+def _progress_set(**kw) -> None:
+    """只在有素材计划在跑时记录（单独的探测 / 缩略图请求不污染计数）。"""
+    with _PROGRESS_LOCK:
+        if _PROGRESS["runs"] > 0:
+            _PROGRESS.update(kw)
+
+
+def _progress_bump(field: str, step: int = 1) -> None:
+    with _PROGRESS_LOCK:
+        if _PROGRESS["runs"] > 0:
+            _PROGRESS[field] = int(_PROGRESS.get(field) or 0) + step
 
 
 # ---------------------------------------------------------------------------
@@ -69,6 +114,8 @@ def probe_media(path) -> dict | None:
     if not exe:
         _PROBE_CACHE[key] = None
         return None
+    _progress_set(phase="probe")
+    _progress_bump("probed")
     cmd = [exe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(p)]
     try:
         r = subprocess.run(cmd, capture_output=True, timeout=20)
@@ -90,7 +137,26 @@ def probe_media(path) -> dict | None:
         "frames": None,
         "duration": None,
         "timecode": (fmt.get("tags") or {}).get("timecode") or "",
+        "pix_fmt": (v or {}).get("pix_fmt") or "",
+        "sample_rate": None,
+        "channels": None,
+        "bitrate": None,
     }
+    try:
+        if a is not None and a.get("sample_rate"):
+            info["sample_rate"] = int(a["sample_rate"])
+    except (TypeError, ValueError):
+        pass
+    try:
+        if a is not None and a.get("channels"):
+            info["channels"] = int(a["channels"])
+    except (TypeError, ValueError):
+        pass
+    try:
+        if fmt.get("bit_rate"):
+            info["bitrate"] = int(fmt["bit_rate"])
+    except (TypeError, ValueError):
+        pass
     try:
         if fmt.get("duration"):
             info["duration"] = float(fmt["duration"])
@@ -318,6 +384,7 @@ def scan_media(dirs: list[Path]) -> list[Path]:
                 continue
         except OSError:
             continue
+        _progress_set(phase="scan", dir=str(d))
         for root, subdirs, files in os.walk(d):
             subdirs[:] = [s for s in subdirs if not s.startswith(".") and s.lower() not in (
                 "__pycache__", "node_modules", "$recycle.bin", "system volume information")]
@@ -331,6 +398,7 @@ def scan_media(dirs: list[Path]) -> list[Path]:
                     continue
                 seen.add(k)
                 out.append(Path(full))
+                _progress_bump("scanned")
                 if len(out) >= MAX_SCAN_FILES:
                     return out
     return out
@@ -343,13 +411,31 @@ def _norm_stem(path_or_name: str) -> str:
 
 def _candidate_entry(path: Path, expected: dict) -> dict:
     info = probe_media(path) or {}
+    try:
+        st = path.stat()
+        size, mtime = st.st_size, int(st.st_mtime)
+    except OSError:
+        size, mtime = None, None
     return {
         "path": str(path), "name": path.name,
         "frames": info.get("frames"), "fps": info.get("fps"),
         "duration": round(info["duration"], 3) if info.get("duration") else None,
         "codec": info.get("codec") or "", "width": info.get("width") or None,
         "height": info.get("height") or None, "timecode": info.get("timecode") or "",
+        "pix_fmt": info.get("pix_fmt") or "",
+        "sample_rate": info.get("sample_rate"), "channels": info.get("channels"),
+        "bitrate": info.get("bitrate"),
+        "has_video": bool(info.get("has_video")), "has_audio": bool(info.get("has_audio")),
+        "size": size, "mtime": mtime,
     }
+
+
+def describe_media(path) -> dict:
+    """单个素材文件的属性（Web UI 的 /api/media/probe 用；手动选择的文件也走这里）。"""
+    p = Path(path)
+    if not p.is_file():
+        raise ValueError(f"文件不存在: {p}")
+    return _candidate_entry(p, {})
 
 
 def score_candidate(cand: dict, expected: dict, kind: str) -> tuple[int, list[str], bool] | None:
@@ -580,6 +666,7 @@ def plan_media_for_timeline(timeline, input_path, opts: Options | None = None,
         "total": len(items), "resolved": resolved, "missing": len(items) - resolved,
         "has_media": bool(items), "items": items,
         "search_dirs": [str(d) for d in search_dirs],
+        "scanned": len(files) if files is not None else 0,
     }
 
 
@@ -593,25 +680,31 @@ def plan_for_input(input_path, fmt: str | None = None, timeline_indices=None,
     idxs = list(timeline_indices or [0])
     merged: dict[str, dict] = {}
     search_dirs: list[str] = []
-    for idx in idxs:
-        o = replace(opts)
-        o.timeline_index = idx
-        tl = read_timeline(inp, fmt, o)
-        plan = plan_media_for_timeline(tl, inp, o, relink_dirs)
-        if not search_dirs:
-            search_dirs = plan["search_dirs"]
-        for item in plan["items"]:
-            k = item["key"]
-            if k in merged:
-                merged[k]["clips"] += item["clips"]
-                continue
-            merged[k] = item
+    scanned = 0
+    begin_progress()
+    try:
+        for idx in idxs:
+            o = replace(opts)
+            o.timeline_index = idx
+            tl = read_timeline(inp, fmt, o)
+            plan = plan_media_for_timeline(tl, inp, o, relink_dirs)
+            if not search_dirs:
+                search_dirs = plan["search_dirs"]
+            scanned = max(scanned, int(plan.get("scanned") or 0))
+            for item in plan["items"]:
+                k = item["key"]
+                if k in merged:
+                    merged[k]["clips"] += item["clips"]
+                    continue
+                merged[k] = item
+    finally:
+        end_progress()
     items = list(merged.values())
     resolved = sum(1 for it in items if it["resolved"])
     return {
         "ok": True, "input": str(inp), "total": len(items), "resolved": resolved,
         "missing": len(items) - resolved, "has_media": bool(items),
-        "items": items, "search_dirs": search_dirs,
+        "items": items, "search_dirs": search_dirs, "scanned": scanned,
     }
 
 

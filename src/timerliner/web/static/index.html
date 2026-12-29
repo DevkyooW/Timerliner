@@ -233,9 +233,70 @@
       </div>
       <div class="modal-foot">
         <button id="relink-add-dir" class="btn btn-ghost" type="button">添加搜索文件夹…</button>
+        <span id="relink-busy" class="busy hidden"><span class="spinner"></span><span id="relink-busy-text">正在搜索…</span></span>
         <span class="spacer"></span>
         <button id="relink-cancel" class="btn btn-ghost" type="button">取消</button>
         <button id="relink-continue" class="btn btn-primary" type="button">确认并封包</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="search-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-box modal-xl">
+      <div class="modal-head">
+        <div class="sm-title">
+          <strong id="search-title">搜索素材文件</strong>
+          <span id="search-sub" class="hint"></span>
+        </div>
+        <div id="search-modes" class="view-modes" role="group" aria-label="视图模式">
+          <button type="button" class="btn btn-mini" data-view="list" title="列表">列表</button>
+          <button type="button" class="btn btn-mini" data-view="lg" title="大图标">大图标</button>
+          <button type="button" class="btn btn-mini" data-view="md" title="中图标">中图标</button>
+          <button type="button" class="btn btn-mini" data-view="sm" title="小图标">小图标</button>
+        </div>
+        <button id="search-close" class="btn btn-ghost btn-mini" type="button">关闭</button>
+      </div>
+      <div class="search-bar">
+        <span class="label">搜索文件夹</span>
+        <div id="search-dirs" class="dir-chips"></div>
+        <button id="search-add-dir" class="btn btn-ghost btn-mini" type="button">添加文件夹…</button>
+        <button id="search-rescan" class="btn btn-ghost btn-mini" type="button">重新搜索</button>
+        <button id="search-manual" class="btn btn-ghost btn-mini" type="button">手动选择文件…</button>
+      </div>
+      <div id="search-expected" class="expected-bar"></div>
+      <div class="search-body">
+        <div id="search-busy" class="busy-overlay hidden"><span class="spinner"></span><span id="search-busy-text">正在搜索…</span></div>
+        <div id="search-results" class="file-view view-md"></div>
+      </div>
+      <div class="modal-foot">
+        <span id="search-hint" class="hint"></span>
+        <span class="spacer"></span>
+        <button id="search-cancel" class="btn btn-ghost" type="button">取消</button>
+        <button id="search-apply" class="btn btn-primary" type="button">选定此文件</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="compare-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-box modal-xl">
+      <div class="modal-head">
+        <strong id="compare-title">弱匹配 · 人工确认</strong>
+        <button id="compare-close" class="btn btn-ghost btn-mini" type="button">关闭</button>
+      </div>
+      <div class="compare-body">
+        <section class="compare-expected">
+          <h3>所需文件应当有的属性</h3>
+          <div id="compare-expected" class="attr-grid"></div>
+        </section>
+        <section class="compare-candidates">
+          <h3 id="compare-cand-title">候选项</h3>
+          <div id="compare-list" class="compare-list"></div>
+        </section>
+      </div>
+      <div class="modal-foot">
+        <span id="compare-hint" class="hint"></span>
+        <span class="spacer"></span>
+        <button id="compare-cancel" class="btn btn-ghost" type="button">关闭</button>
       </div>
     </div>
   </div>

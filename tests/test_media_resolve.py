@@ -12,7 +12,7 @@ from timerliner.formats import read_timeline, write_timeline
 from timerliner.formats.base import Options
 from timerliner.media_resolve import (
     collect_media, plan_for_input, plan_media_for_timeline, relink_timeline,
-    apply_media_map, score_candidate,
+    apply_media_map, score_candidate, describe_media, progress_snapshot,
 )
 from timerliner.otio_utils import new_clip, new_track, set_timeline_rate
 
@@ -272,3 +272,42 @@ def test_web_media_plan_endpoint(tmp_path):
         assert next(iter(refs.values()))["target_url"] == "media/A.mp4"
     finally:
         srv.close()
+
+
+# ---------------------------------------------------------------- 搜索视图用到的统计与属性
+
+def test_plan_reports_scanned_count_and_progress(tmp_path):
+    """搜索文件夹后给出「已扫描多少媒体文件」，计划结束后进度不再算正在处理。"""
+    media_dir = tmp_path / "素材库"
+    media_dir.mkdir()
+    (media_dir / "A.mp4").write_bytes(b"fake")
+    (media_dir / "B.mov").write_bytes(b"fake")
+    (media_dir / "说明.txt").write_text("x", encoding="utf-8")
+    in_dir = tmp_path / "输入"
+    in_dir.mkdir()
+    src = in_dir / "tl.otio"
+    write_timeline(_tl_with(r"Z:\不存在的目录\A.mp4"), src, "otio")
+
+    plan = plan_for_input(src, None, [0], Options(), [str(media_dir)])
+    assert plan["scanned"] == 2  # 只统计媒体文件
+    assert str(media_dir) in plan["search_dirs"]
+    snap = progress_snapshot()
+    assert snap["active"] is False
+    assert set(("phase", "dir", "scanned", "probed", "elapsed")) <= set(snap)
+
+    # 没有搜索目录时也返回 0，而不是缺字段
+    plan0 = plan_for_input(src, None, [0], Options(), [])
+    assert plan0["scanned"] == 0
+
+
+def test_describe_media_reports_attributes(tmp_path):
+    """手动选择的文件也能拿到属性（没有 ffprobe 时属性为空但字段齐全）。"""
+    f = tmp_path / "手动选的.mp4"
+    f.write_bytes(b"fake")
+    info = describe_media(f)
+    for key in ("path", "name", "frames", "fps", "duration", "codec", "width", "height",
+                "timecode", "size", "mtime", "bitrate", "sample_rate", "channels"):
+        assert key in info, key
+    assert info["name"] == "手动选的.mp4" and info["size"] == 4 and info["mtime"]
+    with pytest.raises(ValueError):
+        describe_media(tmp_path / "不存在.mp4")

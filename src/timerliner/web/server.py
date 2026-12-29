@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import mimetypes
 import os
@@ -844,6 +845,152 @@ def browse(path_str: str | None) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# 媒体缩略图（ffmpeg 抽帧 / 音频波形，带磁盘缓存）
+# ---------------------------------------------------------------------------
+
+THUMB_MIN_WIDTH = 48
+THUMB_MAX_WIDTH = 1280
+THUMB_CACHE_MAX = 3000
+_THUMB_LOCKS: dict[str, threading.Lock] = {}
+_THUMB_LOCKS_GUARD = threading.Lock()
+
+
+def _ffmpeg() -> str | None:
+    return shutil.which("ffmpeg") or shutil.which("ffmpeg.exe")
+
+
+def _thumb_lock(key: str) -> threading.Lock:
+    with _THUMB_LOCKS_GUARD:
+        lock = _THUMB_LOCKS.get(key)
+        if lock is None:
+            lock = _THUMB_LOCKS[key] = threading.Lock()
+        return lock
+
+
+def _ffmpeg_image(args: list[str], timeout: float = 40.0) -> bytes | None:
+    exe = _ffmpeg()
+    if not exe:
+        return None
+    cmd = [exe, "-v", "error", "-nostdin", "-hide_banner"] + args
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout)
+    except Exception:  # noqa: BLE001
+        return None
+    if r.returncode != 0 or not r.stdout:
+        return None
+    return r.stdout
+
+
+def _prune_thumb_cache(cache_dir: Path) -> None:
+    try:
+        files = [f for f in cache_dir.iterdir() if f.is_file() and f.suffix in (".jpg", ".png")]
+    except OSError:
+        return
+    if len(files) <= THUMB_CACHE_MAX:
+        return
+    try:
+        files.sort(key=lambda f: f.stat().st_mtime)
+    except OSError:
+        return
+    for f in files[: max(1, len(files) - THUMB_CACHE_MAX // 2)]:
+        try:
+            f.unlink()
+        except OSError:
+            continue
+
+
+def media_thumb(path, width: int, cache_dir: Path, seek: float | None = None) -> tuple[bytes, str]:
+    """生成（或读缓存）素材缩略图，返回 (图片字节, content-type)。
+
+    视频 / 图片抽一帧（默认取 25% 处、最多 5 秒；``seek`` 可指定秒数），音频画波形。
+    缺 ffmpeg、不是媒体文件、抽帧失败时抛 ValueError，由路由转成 4xx。
+    """
+    from ..media_resolve import AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS, probe_media
+
+    p = Path(path)
+    if not p.is_file():
+        raise ValueError(f"文件不存在: {p}")
+    ext = p.suffix.lower()
+    if ext in AUDIO_EXTS:
+        kind = "audio"
+    elif ext in IMAGE_EXTS:
+        kind = "image"
+    elif ext in VIDEO_EXTS:
+        kind = "video"
+    else:
+        raise ValueError("不是媒体文件，无法生成缩略图")
+    if not _ffmpeg():
+        raise ValueError("未找到 ffmpeg，无法生成缩略图")
+    try:
+        width = int(width or 320)
+    except (TypeError, ValueError):
+        width = 320
+    width = max(THUMB_MIN_WIDTH, min(THUMB_MAX_WIDTH, width))
+    try:
+        st = p.stat()
+    except OSError as exc:
+        raise ValueError(f"无法读取文件: {exc}")
+
+    t = 0.0
+    if kind == "video":
+        if seek is not None:
+            try:
+                t = max(0.0, float(seek))
+            except (TypeError, ValueError):
+                t = 0.0
+        else:
+            info = probe_media(p) or {}
+            dur = info.get("duration")
+            t = min(5.0, max(0.0, float(dur) * 0.25)) if dur else 0.0
+
+    key_src = "|".join([str(p).lower(), str(st.st_size), str(st.st_mtime_ns),
+                        str(width), kind, "%.3f" % t])
+    key = hashlib.sha1(key_src.encode("utf-8", "replace")).hexdigest()
+    out_ext = ".png" if kind == "audio" else ".jpg"
+    ctype = "image/png" if kind == "audio" else "image/jpeg"
+    cache_dir = Path(cache_dir)
+    target = cache_dir / (key + out_ext)
+
+    with _thumb_lock(key):
+        if target.is_file():
+            try:
+                return target.read_bytes(), ctype
+            except OSError:
+                pass
+        data = None
+        if kind == "audio":
+            height = max(32, int(round(width * 0.4 / 2)) * 2)
+            data = _ffmpeg_image(["-t", "600", "-i", str(p), "-filter_complex",
+                                  "[0:a]showwavespic=s=%dx%d:colors=0x4da3ff" % (width, height),
+                                  "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"])
+            if data is None:
+                data = _ffmpeg_image(["-t", "600", "-i", str(p), "-filter_complex",
+                                      "[0:a]showwavespic=s=%dx%d" % (width, height),
+                                      "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"])
+        elif kind == "image":
+            data = _ffmpeg_image(["-i", str(p), "-frames:v", "1", "-vf", "scale=%d:-2" % width,
+                                  "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "4", "-"])
+        else:
+            scale = "scale=%d:-2" % width
+            data = _ffmpeg_image(["-ss", "%.3f" % t, "-i", str(p), "-frames:v", "1", "-vf", scale,
+                                  "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "4", "-"])
+            if data is None and t > 0:
+                data = _ffmpeg_image(["-i", str(p), "-frames:v", "1", "-vf", scale,
+                                      "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "4", "-"])
+        if not data:
+            raise ValueError("抽帧失败（ffmpeg 无法解码该文件）")
+        try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            tmp = cache_dir / (key + out_ext + ".tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, target)
+            _prune_thumb_cache(cache_dir)
+        except OSError:
+            pass  # 缓存写不进去不影响本次返回
+    return data, ctype
+
+
+# ---------------------------------------------------------------------------
 # 系统原生文件选择器（浏览按钮调用）
 # ---------------------------------------------------------------------------
 
@@ -1213,6 +1360,50 @@ class RequestHandler(BaseHTTPRequestHandler):
                 except Exception as exc:  # noqa: BLE001
                     return self._send_json({"error": f"素材计划失败: {exc}"}, 400)
                 return self._send_json(plan)
+            if path == "/api/media/thumb":
+                p = (qs.get("path") or [""])[0].strip().strip('"')
+                if not p:
+                    return self._send_json({"error": "缺少 path 参数"}, 400)
+                if not _ffmpeg():
+                    return self._send_json({"error": "未找到 ffmpeg，无法生成缩略图"}, 503)
+                pp = Path(p).expanduser()
+                if not pp.is_absolute():
+                    pp = Path.cwd() / pp
+                try:
+                    width = int((qs.get("w") or ["320"])[0])
+                except (TypeError, ValueError):
+                    width = 320
+                seek = None
+                t_raw = (qs.get("t") or [""])[0].strip()
+                if t_raw:
+                    try:
+                        seek = float(t_raw)
+                    except ValueError:
+                        seek = None
+                try:
+                    data, ctype = media_thumb(pp, width, self.app.data_dir / "thumbs", seek)
+                except ValueError as exc:
+                    return self._send_json({"error": str(exc)}, 404)
+                except Exception as exc:  # noqa: BLE001
+                    return self._send_json({"error": f"缩略图生成失败: {exc}"}, 500)
+                return self._send_bytes(data, 200, ctype, cache="private, max-age=604800")
+            if path == "/api/media/probe":
+                p = (qs.get("path") or [""])[0].strip().strip('"')
+                if not p:
+                    return self._send_json({"error": "缺少 path 参数"}, 400)
+                pp = Path(p).expanduser()
+                if not pp.is_absolute():
+                    pp = Path.cwd() / pp
+                from ..media_resolve import describe_media
+                try:
+                    return self._send_json({"ok": True, "file": describe_media(pp)})
+                except ValueError as exc:
+                    return self._send_json({"error": str(exc)}, 400)
+                except Exception as exc:  # noqa: BLE001
+                    return self._send_json({"error": f"读取素材属性失败: {exc}"}, 400)
+            if path == "/api/media/progress":
+                from ..media_resolve import progress_snapshot
+                return self._send_json(progress_snapshot())
             if path == "/api/jypack/inspect":
                 p = (qs.get("path") or [""])[0].strip().strip('"')
                 if not p:

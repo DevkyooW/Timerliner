@@ -28,6 +28,10 @@
     relinkPlan: null,
     relinkChoices: {},
     relinkPayload: null,
+    busy: false,
+    // 文件搜索视图（缩略图 / 列表 / 大中小图标）与弱匹配对比窗口
+    search: { key: null, sel: "", mode: "md" },
+    compare: { key: null, focus: "" },
   };
   let detectTimer = null;
   let detectSeq = 0;
@@ -411,6 +415,142 @@
     const ss = String(d.getSeconds()).padStart(2, "0");
     const sameDay = d.toDateString() === now.toDateString();
     return sameDay ? `${hh}:${mm}:${ss}` : `${d.getMonth() + 1}-${d.getDate()} ${hh}:${mm}`;
+  }
+
+  // ---------------------------------------------------- 素材属性 / 缩略图
+  const AUDIO_EXT = new Set(["wav", "aif", "aiff", "mp3", "aac", "m4a", "flac", "ogg", "wma", "caf", "opus"]);
+  const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp", "exr", "dpx", "tga", "gif", "heic"]);
+
+  function kindOfPath(p) {
+    const ext = (baseName(p).split(".").pop() || "").toLowerCase();
+    if (AUDIO_EXT.has(ext)) return "audio";
+    if (IMAGE_EXT.has(ext)) return "image";
+    return "video";
+  }
+  function kindLabel(kind) {
+    return kind === "audio" ? "音频" : (kind === "image" ? "图片" : "视频");
+  }
+  function confLabel(conf) {
+    if (conf === "strong") return "强匹配";
+    if (conf === "weak") return "弱匹配";
+    if (conf === "name") return "同名";
+    if (conf === "manual") return "手动";
+    return conf || "候选";
+  }
+  function thumbUrl(path, w) {
+    return "/api/media/thumb?w=" + (w || 160) + "&path=" + encodeURIComponent(path || "");
+  }
+  function thumbHtml(path, w, cls) {
+    return `<span class="thumb-wrap loading ${cls || ""}">` +
+      `<span class="thumb-fallback">${esc(kindLabel(kindOfPath(path)))}</span>` +
+      `<img class="thumb-img" loading="lazy" decoding="async" alt="" src="${esc(thumbUrl(path, w))}">` +
+      `</span>`;
+  }
+  function fmtFps(f) {
+    const n = Number(f);
+    if (!isFinite(n) || n <= 0) return "";
+    return String(Math.round(n * 1000) / 1000);
+  }
+  function fmtSeconds(s) {
+    const n = Number(s);
+    if (!isFinite(n) || n < 0) return "";
+    if (n < 60) return n.toFixed(2) + " 秒";
+    const m = Math.floor(n / 60);
+    return m + " 分 " + (n - m * 60).toFixed(2) + " 秒";
+  }
+  function fmtBitrate(b) {
+    const n = Number(b);
+    if (!isFinite(n) || n <= 0) return "";
+    return n >= 1e6 ? (n / 1e6).toFixed(1) + " Mbps" : Math.round(n / 1e3) + " kbps";
+  }
+  function fmtDateTime(epoch) {
+    if (!epoch) return "";
+    const d = new Date(epoch * 1000);
+    const p2 = (v) => String(v).padStart(2, "0");
+    return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+  }
+  function candAttrs(c) {
+    const d = [];
+    if (c.frames != null) d.push(c.frames + " 帧");
+    if (c.duration != null) d.push(fmtSeconds(c.duration));
+    if (c.fps) d.push(fmtFps(c.fps) + " fps");
+    if (c.codec) d.push(c.codec);
+    if (c.width && c.height) d.push(c.width + "×" + c.height);
+    if (c.timecode) d.push("TC " + c.timecode);
+    if (c.size != null) d.push(fmtSize(c.size));
+    return d;
+  }
+  // 所需文件应当有的属性（来自时间线）
+  function expectedRows(it) {
+    const e = it.expected || {};
+    const rows = [];
+    rows.push(["文件名", baseName(it.url || it.name || "") || "—"]);
+    rows.push(["原路径", it.url || it.name || "—"]);
+    rows.push(["类型", kindLabel(it.kind) + (it.clips > 1 ? ` · 时间线里引用 ${it.clips} 段` : "")]);
+    const use = [];
+    if (e.frames != null) use.push(`共需 ${e.frames} 帧`);
+    if (e.start) use.push(`入点 ${e.start} 帧`);
+    if (e.duration != null) use.push(`片段时长 ${e.duration} 帧`);
+    rows.push(["片段使用", use.join(" · ") || "—"]);
+    rows.push(["素材总帧数", e.file_frames != null ? `${e.file_frames} 帧` : "工程未记录"]);
+    rows.push(["需要时长", e.seconds != null ? fmtSeconds(e.seconds) : "工程未记录"]);
+    rows.push(["帧率", e.fps ? fmtFps(e.fps) + " fps" : "工程未记录"]);
+    rows.push(["编码", e.codec || "工程未记录"]);
+    rows.push(["分辨率", e.width && e.height ? `${e.width}×${e.height}` : "工程未记录"]);
+    rows.push(["时间码", "工程未记录（候选素材自带的时间码见下方）"]);
+    return rows;
+  }
+  function expectedInlineHtml(it) {
+    const e = it.expected || {};
+    const bits = ["文件名 " + (baseName(it.url || it.name || "") || "—")];
+    if (e.file_frames != null) bits.push(`素材 ${e.file_frames} 帧`);
+    if (e.frames != null) bits.push(`片段需 ${e.frames} 帧`);
+    if (e.fps) bits.push(fmtFps(e.fps) + " fps");
+    if (e.codec) bits.push("编码 " + e.codec);
+    if (e.width && e.height) bits.push(`${e.width}×${e.height}`);
+    return `<b>所需文件：</b>${esc(bits.join(" · "))}`;
+  }
+  // 候选素材属性 + 与「所需文件」逐项比对（ok / warn / bad）
+  function compareRows(it, c) {
+    const e = it.expected || {};
+    const rows = [];
+    const expFrames = e.file_frames != null ? e.file_frames : e.frames;
+    if (c.frames != null) {
+      let state = "";
+      if (expFrames != null) {
+        const diff = Math.abs(c.frames - expFrames);
+        if (e.frames != null && c.frames + 2 < e.frames) state = "bad";
+        else if (diff <= 1) state = "ok";
+        else if (c.frames >= expFrames) state = "warn";
+        else state = "bad";
+      }
+      rows.push({ label: "帧数", value: `${c.frames} 帧` + (expFrames != null ? `（需要 ${expFrames}）` : ""), state });
+    } else {
+      rows.push({ label: "帧数", value: "未知", state: "" });
+    }
+    rows.push({ label: "时长", value: c.duration != null ? fmtSeconds(c.duration) : "未知", state: "" });
+    if (c.fps) {
+      const ok = e.fps && Math.abs(Number(e.fps) - Number(c.fps)) <= 0.02;
+      rows.push({ label: "帧率", value: fmtFps(c.fps) + " fps" + (e.fps ? `（需要 ${fmtFps(e.fps)}）` : ""), state: e.fps ? (ok ? "ok" : "bad") : "" });
+    }
+    if (c.codec) {
+      const ok = e.codec && String(e.codec).toLowerCase() === String(c.codec).toLowerCase();
+      rows.push({ label: "编码", value: c.codec + (e.codec ? `（需要 ${e.codec}）` : ""), state: e.codec ? (ok ? "ok" : "bad") : "" });
+    }
+    if (c.width && c.height) {
+      const known = e.width && e.height;
+      const ok = known && Number(e.width) === Number(c.width) && Number(e.height) === Number(c.height);
+      rows.push({ label: "分辨率", value: `${c.width}×${c.height}` + (known ? `（需要 ${e.width}×${e.height}）` : ""), state: known ? (ok ? "ok" : "bad") : "" });
+    }
+    rows.push({ label: "时间码", value: c.timecode || "无", state: "" });
+    if (c.pix_fmt) rows.push({ label: "像素格式", value: c.pix_fmt, state: "" });
+    if (c.sample_rate) {
+      rows.push({ label: "音频", value: `${c.sample_rate} Hz` + (c.channels ? ` · ${c.channels} 声道` : ""), state: "" });
+    }
+    if (c.bitrate) rows.push({ label: "码率", value: fmtBitrate(c.bitrate), state: "" });
+    if (c.size != null) rows.push({ label: "大小", value: fmtSize(c.size), state: "" });
+    if (c.mtime) rows.push({ label: "修改时间", value: fmtDateTime(c.mtime), state: "" });
+    return rows;
   }
 
   async function api(path, { method = "GET", body = null, timeout = 15000 } = {}) {
@@ -988,11 +1128,18 @@
 
   async function prepareMediaPack(payload) {
     let plan;
+    const btn = $("#btn-submit");
+    const prevText = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "正在检查素材…"; }
+    setBusy(true, "正在检查素材…");
     try {
       plan = await requestMediaPlan(payload);
     } catch (err) {
       toast("素材检查失败：" + (err && err.message ? err.message : "请求失败"), "error");
       return false;
+    } finally {
+      setBusy(false);
+      if (btn) { btn.disabled = false; btn.textContent = prevText; }
     }
     absorbPlan(plan, false);
     const need = (plan.items || []).filter((it) => !it.resolved);
@@ -1029,30 +1176,39 @@
     if (exp.seconds != null) bits.push(`${exp.seconds}s`);
     if (exp.fps) bits.push(`${exp.fps} fps`);
     if (exp.codec) bits.push("编码 " + exp.codec);
-    const kindLabel = it.kind === "audio" ? "音频" : (it.kind === "image" ? "图片" : "视频");
     const chosen = state.relinkChoices[it.key] || "";
+    const cands = it.candidates || [];
     const opts = [`<option value=""${chosen ? "" : " selected"}>不链接（该素材不进包，输出中保持原路径）</option>`];
-    for (const c of it.candidates || []) {
-      const tag = c.confidence === "strong" ? "强匹配" : "弱匹配⚠";
-      const detail = [];
-      if (c.frames != null) detail.push(c.frames + " 帧");
-      if (c.fps) detail.push((+c.fps).toFixed(3).replace(/\.?0+$/, "") + " fps");
-      if (c.codec) detail.push(c.codec);
-      if (c.width && c.height) detail.push(c.width + "×" + c.height);
-      if (c.timecode) detail.push("TC " + c.timecode);
-      const label = `[${tag}] ${c.name} — ${(c.reasons || []).join("、") || "未知"}（${detail.join(" · ")}）`;
+    for (const c of cands) {
+      const tag = c.confidence === "strong" ? "强匹配" : (c.confidence === "weak" ? "弱匹配⚠" : confLabel(c.confidence));
+      const label = `[${tag}] ${c.name} — ${(c.reasons || []).join("、") || "未知"}（${candAttrs(c).join(" · ")}）`;
       opts.push(`<option value="${esc(c.path)}"${chosen === c.path ? " selected" : ""}>${esc(label)}</option>`);
     }
-    const custom = chosen && !(it.candidates || []).some((c) => c.path === chosen);
+    const custom = chosen && !cands.some((c) => c.path === chosen);
     if (custom) opts.push(`<option value="${esc(chosen)}" selected>手动选择：${esc(chosen)}</option>`);
     opts.push('<option value="__pick__">手动选择文件…</option>');
     const noteCls = it.status === "strong" ? "strong" : (it.status === "weak" ? "weak" : "none");
+    // 有匹配就给缩略图：点强匹配直接选中，点弱匹配弹对比窗口人工确认
+    const thumbs = cands.length
+      ? `<div class="rl-thumbs">${cands.map((c) => {
+          const weak = c.confidence === "weak";
+          return `<button type="button" class="rl-thumb${chosen === c.path ? " sel" : ""}${weak ? " weak" : ""}"` +
+            ` data-rl-thumb="${esc(c.path)}" data-key="${esc(it.key)}"` +
+            ` title="${esc(c.name)}${weak ? "（弱匹配：点开对比窗口确认）" : ""}">` +
+            `${thumbHtml(c.path, 160)}<span class="rl-thumb-cap">${esc(confLabel(c.confidence))}</span></button>`;
+        }).join("")}</div>`
+      : "";
     return `<div class="relink-item" data-key="${esc(it.key)}">
-      <div class="rl-title">${esc(it.name || it.key)}${relinkBadge(it)}<span class="rl-badge">${esc(kindLabel)}${it.clips > 1 ? " ×" + it.clips : ""}</span></div>
+      <div class="rl-title">${esc(it.name || it.key)}${relinkBadge(it)}<span class="rl-badge">${esc(kindLabel(it.kind))}${it.clips > 1 ? " ×" + it.clips : ""}</span></div>
       <div class="rl-line"><b>原路径：</b>${esc(it.url || it.name || "")}</div>
       ${bits.length ? `<div class="rl-line"><b>期望：</b>${esc(bits.join(" · "))}</div>` : ""}
+      ${thumbs}
       <select class="rl-select" data-relink-select="${esc(it.key)}">${opts.join("")}</select>
       <div class="rl-note ${noteCls}">${esc(relinkNoteText(it))}</div>
+      <div class="rl-actions">
+        <button type="button" class="btn btn-mini btn-ghost" data-rl-search="${esc(it.key)}">搜索文件…</button>
+        ${cands.length ? `<button type="button" class="btn btn-mini btn-ghost" data-rl-compare="${esc(it.key)}">对比候选…</button>` : ""}
+      </div>
     </div>`;
   }
 
@@ -1065,66 +1221,190 @@
     $("#relink-summary").textContent =
       `共 ${plan.total} 个素材：${plan.resolved} 个已找到，${need.length} 个需要链接（已选 ${chosenCount} 个）。` +
       `未链接的素材不会封包，输出里保持原路径。搜索目录：` +
-      (state.relinkDirs.length ? state.relinkDirs.join("；") : "输入文件所在目录");
+      (state.relinkDirs.length ? state.relinkDirs.join("；") : "输入文件所在目录") +
+      (plan.scanned != null ? `（已扫描 ${plan.scanned} 个媒体文件）` : "");
     $("#relink-list").innerHTML = need.map(relinkItemHtml).join("") ||
       '<div class="empty">没有需要链接的素材</div>';
   }
 
+  // 原生选择器：返回路径；用户取消返回 ""；不可用返回 null（调用方退回网页目录浏览）
   async function pickPathNative(mode, start, title) {
     try {
       const r = await api("/api/pick", {
         method: "POST", body: { mode, start: start || "", title: title || "" }, timeout: 600000,
       });
-      if (r && r.fallback) { toast("系统文件选择器不可用", "error"); return ""; }
+      if (r && r.fallback) return null;
       if (!r || r.cancelled || !r.path) return "";
       return r.path;
     } catch (err) {
-      toast("系统选择器不可用：" + (err && err.message ? err.message : ""), "error");
-      return "";
+      return null;
     }
+  }
+
+  function pickViaBrowse(mode, start) {
+    return new Promise((resolve) => {
+      browse.onPick = (picked) => resolve(picked || "");
+      openBrowse(null, mode, start || "");
+    });
+  }
+
+  async function pickPath(mode, title, start) {
+    const native = await pickPathNative(mode, start || "", title);
+    if (native) return native;
+    if (native === "") return "";            // 用户主动取消
+    return await pickViaBrowse(mode, start); // 原生选择器不可用 → 网页目录浏览
+  }
+
+  function findItem(key) {
+    return ((state.relinkPlan && state.relinkPlan.items) || []).find((x) => x.key === key) || null;
+  }
+
+  function setChoice(key, path) {
+    state.relinkChoices[key] = path || "";
+    renderRelinkModal();
+  }
+
+  function upsertCandidate(key, entry) {
+    if (!state.relinkPlan) return;
+    state.relinkPlan.items = (state.relinkPlan.items || []).map((x) => {
+      if (x.key !== key) return x;
+      const cands = (x.candidates || []).slice();
+      const i = cands.findIndex((c) => c.path === entry.path);
+      if (i >= 0) cands[i] = { ...cands[i], ...entry };
+      else cands.unshift(entry);
+      return { ...x, candidates: cands };
+    });
+  }
+
+  // 手动选择文件：补齐属性（帧数 / 帧率 / 时间码 …）后加入候选并直接选中
+  async function manualPickFor(key) {
+    const it = findItem(key);
+    const start = (it && it.url ? dirName(it.url) : "") || state.relinkDirs[state.relinkDirs.length - 1] || "";
+    const picked = await pickPath("file", "为「" + ((it && it.name) || key) + "」选择素材文件", start);
+    if (!picked) return;
+    let info = {};
+    try {
+      const r = await api("/api/media/probe?path=" + encodeURIComponent(picked), { timeout: 30000 });
+      info = (r && r.file) || {};
+    } catch (e) { /* 属性读不到不影响选择 */ }
+    upsertCandidate(key, { ...info, path: picked, name: baseName(picked), score: 0,
+                           confidence: "manual", reasons: ["手动选择"] });
+    state.relinkChoices[key] = picked;
+    if (state.search.key === key) state.search.sel = picked;
+    renderRelinkModal();
+    if (state.search.key === key) renderSearchView();
+    toast("已选择：" + picked, "ok");
+  }
+
+  // 点候选：强匹配 / 同名 / 手动直接选中；弱匹配必须弹对比窗口人工确认
+  function onCandidateClick(key, path) {
+    const it = findItem(key);
+    const c = it && (it.candidates || []).find((x) => x.path === path);
+    if (!c) return;
+    if (c.confidence === "weak") {
+      openCompare(key, path);
+      return;
+    }
+    setChoice(key, path);
+    if (state.search.key === key) {
+      state.search.sel = path;
+      renderSearchView();
+    }
+  }
+
+  function onRelinkClick(e) {
+    const thumb = e.target.closest("[data-rl-thumb]");
+    if (thumb) { onCandidateClick(thumb.dataset.key, thumb.dataset.rlThumb); return; }
+    const search = e.target.closest("[data-rl-search]");
+    if (search) { openSearchView(search.dataset.rlSearch); return; }
+    const cmp = e.target.closest("[data-rl-compare]");
+    if (cmp) { openCompare(cmp.dataset.rlCompare, ""); }
   }
 
   async function onRelinkSelectChange(e) {
     const sel = e.target.closest("select[data-relink-select]");
     if (!sel) return;
     const key = sel.dataset.relinkSelect;
-    const it = (state.relinkPlan && state.relinkPlan.items || []).find((x) => x.key === key);
     if (sel.value === "__pick__") {
-      const start = it && it.url ? dirName(it.url) : "";
-      const picked = await pickPathNative("file", start, "为「" + ((it && it.name) || key) + "」选择素材文件");
-      if (!picked) { sel.value = state.relinkChoices[key] || ""; return; }
-      state.relinkChoices[key] = picked;
-      state.relinkPlan.items = (state.relinkPlan.items || []).map((x) => {
-        if (x.key !== key) return x;
-        const cands = (x.candidates || []).slice();
-        if (!cands.some((c) => c.path === picked)) {
-          cands.unshift({ path: picked, name: baseName(picked), score: 0, confidence: "manual",
-                          reasons: ["手动选择"] });
-        }
-        return { ...x, candidates: cands };
-      });
-      renderRelinkModal();
+      sel.value = state.relinkChoices[key] || "";
+      await manualPickFor(key);
       return;
     }
-    state.relinkChoices[key] = sel.value;
-    const note = sel.parentElement ? sel.parentElement.querySelector(".rl-note") : null;
-    if (note) note.textContent = sel.value ? "已选择：将被封包（相对/绝对路径按输出格式转换）" : "不链接：该素材不会进包";
+    const it = findItem(key);
+    const c = it && (it.candidates || []).find((x) => x.path === sel.value);
+    if (c && c.confidence === "weak") {
+      openCompare(key, c.path);  // 弱匹配：先在对比窗口确认
+      renderRelinkModal();       // 还原下拉，确认后再真正选中
+      return;
+    }
+    setChoice(key, sel.value);
   }
 
-  async function onRelinkAddDir() {
+  // ---------------------------------------------------------- 搜索进度 / 转圈
+  let busyPoll = null;
+
+  function setBusyText(text) {
+    for (const id of ["search-busy-text", "relink-busy-text"]) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    }
+  }
+
+  function setBusy(on, text) {
+    state.busy = !!on;
+    for (const id of ["search-busy", "relink-busy"]) {
+      const el = document.getElementById(id);
+      if (el) el.classList.toggle("hidden", !on);
+    }
+    if (text) setBusyText(text);
+    document.querySelectorAll("#search-add-dir, #search-rescan, #search-manual, #relink-add-dir")
+      .forEach((b) => { b.disabled = !!on; });
+    if (on && !busyPoll) busyPoll = setInterval(pollProgress, 700);
+    if (!on && busyPoll) { clearInterval(busyPoll); busyPoll = null; }
+  }
+
+  async function pollProgress() {
+    if (!state.busy) return;
+    try {
+      const p = await api("/api/media/progress", { timeout: 5000 });
+      if (!state.busy || !p || !p.active) return;
+      const bits = [];
+      if (p.phase === "scan") bits.push("正在扫描" + (p.dir ? " " + p.dir : ""));
+      else if (p.phase === "probe") bits.push("正在读取素材属性");
+      if (p.scanned) bits.push("已找到 " + p.scanned + " 个媒体文件");
+      if (p.probed) bits.push("已探测 " + p.probed + " 个");
+      if (bits.length) setBusyText("正在搜索… " + bits.join(" · "));
+    } catch (e) { /* 进度拿不到不影响搜索 */ }
+  }
+
+  // 选定文件夹 → 转圈搜索 → 有匹配就重画（缩略图按需加载）
+  async function rescanMedia() {
     const payload = state.relinkPayload;
-    if (!payload) return;
-    const p = await pickPathNative("dir", "", "添加素材搜索文件夹");
-    if (!p) return;
-    if (!state.relinkDirs.includes(p)) state.relinkDirs.push(p);
+    if (!payload) { toast("没有可重新搜索的任务", "error"); return; }
+    if (state.busy) return;
+    const last = state.relinkDirs[state.relinkDirs.length - 1];
+    setBusy(true, "正在搜索" + (last ? "：" + last : "…"));
     try {
       const plan = await requestMediaPlan(payload);
       absorbPlan(plan, true);
       renderRelinkModal();
-      toast(`已重新扫描：共 ${plan.total} 个素材，仍有 ${plan.missing} 个需链接`, plan.missing ? "" : "ok");
+      if (state.search.key) renderSearchView();
+      toast("搜索完成：共 " + plan.total + " 个素材，仍有 " + plan.missing + " 个需链接",
+            plan.missing ? "" : "ok");
     } catch (err) {
-      toast("重新扫描失败：" + (err && err.message ? err.message : ""), "error");
+      toast("搜索失败：" + (err && err.message ? err.message : "请求失败"), "error");
+    } finally {
+      setBusy(false);
     }
+  }
+
+  async function onRelinkAddDir() {
+    if (state.busy) return;
+    const p = await pickPath("dir", "添加素材搜索文件夹",
+                            state.relinkDirs[state.relinkDirs.length - 1] || "");
+    if (!p) return;
+    if (!state.relinkDirs.includes(p)) state.relinkDirs.push(p);
+    await rescanMedia();
   }
 
   async function onRelinkContinue() {
@@ -1143,12 +1423,189 @@
   }
 
   function closeRelink() {
+    closeCompare();
+    closeSearchView();
     $("#relink-modal").classList.add("hidden");
     state.relinkPayload = null;
   }
 
+  // ---------------------------------------------------------- 文件搜索视图
+  const VIEW_MODES = ["list", "lg", "md", "sm"];
+  const VIEW_THUMB_W = { list: 96, lg: 480, md: 320, sm: 160 };
+
+  function openSearchView(key) {
+    if (!findItem(key)) return;
+    state.search.key = key;
+    state.search.sel = state.relinkChoices[key] || "";
+    renderSearchView();
+    $("#search-modal").classList.remove("hidden");
+  }
+
+  function closeSearchView() {
+    $("#search-modal").classList.add("hidden");
+    state.search.key = null;
+    state.search.sel = "";
+  }
+
+  function setViewMode(mode) {
+    state.search.mode = VIEW_MODES.includes(mode) ? mode : "md";
+    try { localStorage.setItem("timerliner-view", state.search.mode); } catch (e) { /* ignore */ }
+    renderSearchView();
+  }
+
+  function fileItemHtml(it, c, mode) {
+    const sel = state.search.sel === c.path;
+    const weak = c.confidence === "weak";
+    const cls = "file-item" + (mode === "list" ? " list" : " grid") + (sel ? " sel" : "") + (weak ? " weak" : "");
+    const badge = `<span class="rl-badge ${weak ? "weak" : "strong"}">${esc(confLabel(c.confidence))}</span>`;
+    const reasons = esc((c.reasons || []).join("、") || "—");
+    const compareBtn = weak
+      ? `<button type="button" class="btn btn-mini" data-compare="${esc(c.path)}">对比选择</button>`
+      : "";
+    const thumb = thumbHtml(c.path, VIEW_THUMB_W[mode] || 320, mode === "list" ? "t-list" : "");
+    if (mode === "list") {
+      return `<div class="${cls}" data-file="${esc(c.path)}">
+        ${thumb}
+        <div class="fi-main">
+          <div class="fi-name">${esc(c.name)}${badge}</div>
+          <div class="fi-attrs">${esc(candAttrs(c).join(" · ") || "属性未知")}</div>
+          <div class="fi-path">${esc(c.path)}</div>
+        </div>
+        <div class="fi-side">
+          <div class="fi-score">${c.score != null ? c.score + " 分" : ""}</div>
+          <div class="fi-reasons">${reasons}</div>
+          ${compareBtn}
+        </div>
+      </div>`;
+    }
+    return `<div class="${cls}" data-file="${esc(c.path)}">
+      ${thumb}
+      <div class="fi-name" title="${esc(c.name)}">${esc(c.name)}${badge}</div>
+      <div class="fi-attrs">${esc(candAttrs(c).join(" · ") || "属性未知")}</div>
+      <div class="fi-reasons">${reasons}</div>
+      ${compareBtn}
+    </div>`;
+  }
+
+  function renderSearchView() {
+    const s = state.search;
+    const it = findItem(s.key);
+    if (!it) { closeSearchView(); return; }
+    const cands = it.candidates || [];
+    const plan = state.relinkPlan || {};
+    $("#search-title").textContent = "搜索素材文件 · " + (it.name || it.key);
+    $("#search-sub").textContent =
+      `候选 ${cands.length} 个` +
+      (plan.scanned != null ? ` · 已扫描 ${plan.scanned} 个媒体文件` : "") +
+      (it.status === "weak" ? " · 弱匹配需在对比窗口确认" : "");
+    document.querySelectorAll("#search-modes [data-view]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.view === s.mode);
+    });
+    const dirs = plan.search_dirs || [];
+    $("#search-dirs").innerHTML = dirs.length
+      ? dirs.map((d) => `<span class="chip" title="${esc(d)}">${esc(d)}</span>`).join("")
+      : '<span class="hint">输入文件所在目录</span>';
+    $("#search-expected").innerHTML = expectedInlineHtml(it);
+    const box = $("#search-results");
+    box.className = "file-view view-" + s.mode;
+    box.innerHTML = cands.length
+      ? cands.map((c) => fileItemHtml(it, c, s.mode)).join("")
+      : '<div class="empty">没有匹配项。点「添加文件夹…」扩大搜索范围，或「手动选择文件…」。</div>';
+    const selCand = cands.find((c) => c.path === s.sel);
+    const confirmed = !!s.sel && state.relinkChoices[it.key] === s.sel;
+    $("#search-hint").textContent = s.sel
+      ? (confirmed ? "已选用：" : "已选：") + s.sel +
+        (selCand && selCand.confidence === "weak" && !confirmed ? "（弱匹配，需在对比窗口确认）" : "")
+      : "点击选择文件；点弱匹配会打开对比窗口";
+    $("#search-apply").disabled = !s.sel;
+  }
+
+  function onSearchClick(e) {
+    const cmp = e.target.closest("[data-compare]");
+    if (cmp) { openCompare(state.search.key, cmp.dataset.compare); return; }
+    const item = e.target.closest(".file-item");
+    if (!item) return;
+    onCandidateClick(state.search.key, item.dataset.file);
+  }
+
+  function applySearchSelection() {
+    const s = state.search;
+    if (!s.key || !s.sel) return;
+    setChoice(s.key, s.sel);
+    closeSearchView();
+  }
+
+  // -------------------------------------------------------- 弱匹配对比窗口
+  function openCompare(key, focusPath) {
+    if (!findItem(key)) return;
+    state.compare.key = key;
+    state.compare.focus = focusPath || "";
+    renderCompare();
+    $("#compare-modal").classList.remove("hidden");
+    if (state.compare.focus) {
+      const card = Array.from(document.querySelectorAll("#compare-list .cmp-card"))
+        .find((el) => el.dataset.cmp === state.compare.focus);
+      if (card && card.scrollIntoView) card.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function closeCompare() {
+    $("#compare-modal").classList.add("hidden");
+    state.compare.key = null;
+    state.compare.focus = "";
+  }
+
+  function compareCardHtml(it, c) {
+    const weak = c.confidence === "weak";
+    const chosen = state.relinkChoices[it.key] === c.path;
+    const rows = compareRows(it, c);
+    return `<div class="cmp-card${chosen ? " sel" : ""}${state.compare.focus === c.path ? " focus" : ""}" data-cmp="${esc(c.path)}">
+      <div class="cmp-thumb">${thumbHtml(c.path, 480)}</div>
+      <div class="cmp-info">
+        <div class="cmp-name">${esc(c.name)}<span class="rl-badge ${weak ? "weak" : "strong"}">${esc(confLabel(c.confidence))}</span>${c.score != null ? `<span class="cmp-score">${c.score} 分</span>` : ""}</div>
+        <div class="cmp-path">${esc(c.path)}</div>
+        <div class="cmp-reasons">依据：${esc((c.reasons || []).join("、") || "—")}</div>
+        <div class="attr-grid">${rows.map((r) => `<div class="attr-k">${esc(r.label)}</div><div class="attr-v ${r.state}">${esc(r.value)}</div>`).join("")}</div>
+        <div class="cmp-actions">
+          <button type="button" class="btn btn-primary btn-mini" data-cmp-pick="${esc(c.path)}">${chosen ? "已选用" : "选用这个"}</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function renderCompare() {
+    const it = findItem(state.compare.key);
+    if (!it) { closeCompare(); return; }
+    const cands = it.candidates || [];
+    $("#compare-title").textContent =
+      (it.status === "weak" ? "弱匹配 · 人工确认 — " : "候选对比 — ") + (it.name || it.key);
+    $("#compare-expected").innerHTML = expectedRows(it)
+      .map(([k, v]) => `<div class="attr-k">${esc(k)}</div><div class="attr-v">${esc(v)}</div>`).join("");
+    $("#compare-cand-title").textContent = `候选项（${cands.length}）`;
+    $("#compare-list").innerHTML = cands.length
+      ? cands.map((c) => compareCardHtml(it, c)).join("")
+      : '<div class="empty">没有候选项</div>';
+    $("#compare-hint").textContent =
+      "绿色 = 与所需文件一致，黄色 = 可容纳但不完全一致，红色 = 不一致。选用后才会写进 mediaMap；不选则该素材不封包。";
+  }
+
+  function onCompareClick(e) {
+    const b = e.target.closest("[data-cmp-pick]");
+    if (!b) return;
+    const key = state.compare.key;
+    if (!key) return;
+    const path = b.dataset.cmpPick;
+    setChoice(key, path);
+    if (state.search.key === key) {
+      state.search.sel = path;
+      renderSearchView();
+    }
+    closeCompare();
+    toast("已选用：" + baseName(path), "ok");
+  }
+
   // ------------------------------------------------------------------ browse
-  const browse = { target: null, mode: "file", data: null };
+  const browse = { target: null, mode: "file", data: null, onPick: null };
 
   async function openNativePicker(targetId, mode) {
     // 记住目标输入框：原生选择器返回后要把路径回填到它
@@ -1186,8 +1643,8 @@
     }
   }
 
-  async function openBrowse(targetId, mode) {
-    const target = document.getElementById(targetId);
+  async function openBrowse(targetId, mode, startPath) {
+    const target = targetId ? document.getElementById(targetId) : null;
     browse.target = targetId;
     browse.mode = mode;
     browse.data = null;
@@ -1195,7 +1652,7 @@
     $("#modal-title").textContent = mode === "dir" ? "选择文件夹" : "选择文件";
     $("#modal-pick-dir").style.display = mode === "dir" ? "" : "none";
     $("#modal-hint").textContent = mode === "dir" ? "进入目录后点「选择当前文件夹」" : "点击文件即可选中；点文件夹进入";
-    let start = target ? target.value.trim() : "";
+    let start = startPath != null ? String(startPath) : (target ? target.value.trim() : "");
     if (start && mode === "file") start = dirName(start);
     await loadBrowse(start);
   }
@@ -1248,8 +1705,17 @@
       .join("");
   }
 
-  function closeBrowse() {
+  // 选定 / 取消：有回调（搜索文件夹、手动选文件）走回调，否则回填到目标输入框
+  function finishBrowse(path) {
+    const cb = browse.onPick;
+    browse.onPick = null;
     $("#browse-modal").classList.add("hidden");
+    if (cb) cb(path || "");
+    else if (path) setTargetValue(path);
+  }
+
+  function closeBrowse() {
+    finishBrowse("");
   }
 
   function onBrowseClick(e) {
@@ -1261,8 +1727,7 @@
       }
       if (item.dataset.file) {
         if (browse.mode !== "file") return;
-        setTargetValue(item.dataset.file);
-        closeBrowse();
+        finishBrowse(item.dataset.file);
       }
     }
   }
@@ -1363,10 +1828,7 @@
       }
     });
     $("#modal-pick-dir").addEventListener("click", () => {
-      if (browse.data && browse.data.path) {
-        setTargetValue(browse.data.path);
-        closeBrowse();
-      }
+      if (browse.data && browse.data.path) finishBrowse(browse.data.path);
     });
     $("#browse-modal").addEventListener("click", (e) => {
       if (e.target.id === "browse-modal") closeBrowse();
@@ -1377,11 +1839,52 @@
     $("#relink-continue").addEventListener("click", onRelinkContinue);
     $("#relink-add-dir").addEventListener("click", onRelinkAddDir);
     $("#relink-list").addEventListener("change", onRelinkSelectChange);
+    $("#relink-list").addEventListener("click", onRelinkClick);
     $("#relink-modal").addEventListener("click", (e) => {
       if (e.target.id === "relink-modal") closeRelink();
     });
+    // 文件搜索视图
+    $("#search-close").addEventListener("click", closeSearchView);
+    $("#search-cancel").addEventListener("click", closeSearchView);
+    $("#search-apply").addEventListener("click", applySearchSelection);
+    $("#search-add-dir").addEventListener("click", onRelinkAddDir);
+    $("#search-rescan").addEventListener("click", rescanMedia);
+    $("#search-manual").addEventListener("click", () => {
+      if (state.search.key) manualPickFor(state.search.key);
+    });
+    $("#search-results").addEventListener("click", onSearchClick);
+    $("#search-modes").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-view]");
+      if (b) setViewMode(b.dataset.view);
+    });
+    $("#search-modal").addEventListener("click", (e) => {
+      if (e.target.id === "search-modal") closeSearchView();
+    });
+    // 弱匹配对比窗口
+    $("#compare-close").addEventListener("click", closeCompare);
+    $("#compare-cancel").addEventListener("click", closeCompare);
+    $("#compare-list").addEventListener("click", onCompareClick);
+    $("#compare-modal").addEventListener("click", (e) => {
+      if (e.target.id === "compare-modal") closeCompare();
+    });
+    // 缩略图加载状态（捕获阶段监听 img 的 load / error）
+    document.addEventListener("load", (e) => {
+      const t = e.target;
+      if (t && t.classList && t.classList.contains("thumb-img") && t.parentElement) {
+        t.parentElement.classList.remove("loading");
+      }
+    }, true);
+    document.addEventListener("error", (e) => {
+      const t = e.target;
+      if (t && t.classList && t.classList.contains("thumb-img") && t.parentElement) {
+        t.parentElement.classList.remove("loading");
+        t.parentElement.classList.add("noimg");
+      }
+    }, true);
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape") return;
+      if (!$("#compare-modal").classList.contains("hidden")) { closeCompare(); return; }
+      if (!$("#search-modal").classList.contains("hidden")) { closeSearchView(); return; }
       if (!$("#relink-modal").classList.contains("hidden")) { closeRelink(); return; }
       if (!$("#browse-modal").classList.contains("hidden")) closeBrowse();
     });
@@ -1391,6 +1894,10 @@
     // 支持 ?theme=dark / ?theme=light 直接指定主题（否则用 localStorage / 系统偏好）
     const qp = new URLSearchParams(location.search).get("theme");
     applyTheme(qp === "light" || qp === "dark" ? qp : currentTheme());
+    try {
+      const v = localStorage.getItem("timerliner-view");
+      if (VIEW_MODES.includes(v)) state.search.mode = v;
+    } catch (e) { /* ignore */ }
     bind();
     syncFormVisibility();
     renderDetectHint();

@@ -363,3 +363,121 @@ def test_otioz_jianying_optimize_option_wiring(tmp_path):
     spec = build_task_spec({**base, "options": {"jianyingOptimize": True}})
     assert spec["options"]["jianying"] is True
     assert "--no-jianying" not in build_command(spec)
+
+
+# ---------------------------------------------------------------- 素材搜索：文件视图 / 缩略图 / 弱匹配对比
+
+def _ffmpeg_exe():
+    import shutil
+    return shutil.which("ffmpeg") or shutil.which("ffmpeg.exe")
+
+
+def test_media_search_view_and_compare_window_static():
+    """文件搜索视图（缩略图 / 列表+大中小图标 / 转圈）与弱匹配对比窗口的静态检查。"""
+    static = ROOT / "src" / "timerliner" / "web" / "static"
+    html = (static / "index.html").read_text(encoding="utf-8")
+    js = (static / "app.js").read_text(encoding="utf-8")
+    css = (static / "style.css").read_text(encoding="utf-8")
+    server_py = (ROOT / "src" / "timerliner" / "web" / "server.py").read_text(encoding="utf-8")
+
+    # 文件视图 + 四种视图模式
+    assert 'id="search-modal"' in html and 'id="search-results"' in html and 'id="search-modes"' in html
+    for mode in ('data-view="list"', 'data-view="lg"', 'data-view="md"', 'data-view="sm"'):
+        assert mode in html, mode
+    assert "VIEW_MODES" in js and "setViewMode" in js and "timerliner-view" in js
+    for cls in (".file-view.view-list", ".file-view.view-lg", ".file-view.view-md", ".file-view.view-sm"):
+        assert cls in css, cls
+
+    # 有匹配才取缩略图；加载中 / 失败有占位
+    assert "/api/media/thumb" in js and "thumbHtml" in js
+    assert ".thumb-wrap" in css and ".thumb-wrap.loading" in css and ".thumb-wrap.noimg" in css
+    assert "rl-thumbs" in js and "data-rl-thumb" in js
+
+    # 选定文件夹搜索 → 转圈 + 实时进度
+    assert 'id="search-busy"' in html and 'id="relink-busy"' in html and 'class="spinner"' in html
+    assert ".spinner" in css and "setBusy" in js and "/api/media/progress" in js and "rescanMedia" in js
+
+    # 弱匹配 → 新窗口：候选缩略图 + 属性（含时间码）+ 所需文件应当有的属性
+    assert 'id="compare-modal"' in html and 'id="compare-expected"' in html and 'id="compare-list"' in html
+    assert "#compare-modal { z-index: 60; }" in css
+    assert "openCompare" in js and "compareRows" in js and "expectedRows" in js
+    assert "时间码" in js and "所需文件应当有的属性" in html
+
+    # 后端接口
+    for route in ('"/api/media/thumb"', '"/api/media/probe"', '"/api/media/progress"'):
+        assert route in server_py, route
+    assert "def media_thumb(" in server_py and "_prune_thumb_cache" in server_py
+
+
+@pytest.mark.skipif(not _ffmpeg_exe(), reason="未安装 ffmpeg")
+def test_media_thumb_and_probe_functions(tmp_path):
+    """缩略图：视频抽帧 / 音频波形 / 指定秒数 / 磁盘缓存；非媒体与缺文件报错。"""
+    from timerliner.media_resolve import describe_media
+    from timerliner.web.server import media_thumb
+
+    exe = _ffmpeg_exe()
+    vid = tmp_path / "素材.mp4"
+    subprocess.run([exe, "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=25",
+                    "-t", "2", "-pix_fmt", "yuv420p", str(vid)], check=True)
+    wav = tmp_path / "声音.wav"
+    subprocess.run([exe, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+                    str(wav)], check=True)
+    cache = tmp_path / "thumbs"
+
+    data, ctype = media_thumb(vid, 160, cache)
+    assert ctype == "image/jpeg" and data[:3] == b"\xff\xd8\xff"
+    assert list(cache.glob("*.jpg")), "应写入磁盘缓存"
+    again, _ = media_thumb(vid, 160, cache)
+    assert again == data
+
+    data, ctype = media_thumb(wav, 160, cache)
+    assert ctype == "image/png" and data[:4] == b"\x89PNG"
+
+    data, _ = media_thumb(vid, 320, cache, seek=1.0)
+    assert data[:3] == b"\xff\xd8\xff"
+
+    with pytest.raises(ValueError):
+        media_thumb(tmp_path / "不存在.mp4", 160, cache)
+    txt = tmp_path / "a.txt"
+    txt.write_text("x", encoding="utf-8")
+    with pytest.raises(ValueError):
+        media_thumb(txt, 160, cache)
+
+    info = describe_media(vid)
+    assert info["frames"] == 50 and abs(info["fps"] - 25) < 0.01
+    assert info["width"] == 320 and info["height"] == 180 and info["size"] > 0
+    assert "timecode" in info and info["mtime"]
+
+
+def test_media_api_routes(tmp_path):
+    """/api/media/probe、/api/media/progress、/api/media/thumb 三个接口的路由行为。"""
+    srv = UIServer(tmp_path)
+    try:
+        srv.wait_health()
+
+        r = requests.get(srv.base + "/api/media/progress", timeout=5)
+        assert r.status_code == 200 and r.json()["active"] is False
+
+        r = requests.get(srv.base + "/api/media/probe", params={"path": str(tmp_path / "nope.mp4")}, timeout=5)
+        assert r.status_code == 400
+
+        r = requests.get(srv.base + "/api/media/thumb", timeout=5)
+        assert r.status_code == 400
+
+        txt = tmp_path / "a.txt"
+        txt.write_text("x", encoding="utf-8")
+        r = requests.get(srv.base + "/api/media/thumb", params={"path": str(txt), "w": 160}, timeout=20)
+        assert r.status_code in (404, 503)
+
+        if _ffmpeg_exe():
+            vid = tmp_path / "v.mp4"
+            subprocess.run([_ffmpeg_exe(), "-v", "error", "-f", "lavfi",
+                            "-i", "testsrc=size=320x180:rate=25", "-t", "2",
+                            "-pix_fmt", "yuv420p", str(vid)], check=True)
+            r = requests.get(srv.base + "/api/media/thumb", params={"path": str(vid), "w": 160}, timeout=60)
+            assert r.status_code == 200, r.text
+            assert r.headers["Content-Type"] == "image/jpeg" and r.content[:3] == b"\xff\xd8\xff"
+            r = requests.get(srv.base + "/api/media/probe", params={"path": str(vid)}, timeout=30)
+            assert r.status_code == 200 and r.json()["file"]["frames"] == 50
+    finally:
+        srv.close()
