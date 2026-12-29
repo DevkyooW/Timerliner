@@ -510,8 +510,13 @@ def read(path, opts: Options | None = None):
         idx = int(idx or 0)
     except (TypeError, ValueError):
         idx = 0
-    draft, _info = load_draft(path, idx)
-    return draft_to_timeline(draft, opts)
+    draft, info = load_draft(path, idx)
+    tl = draft_to_timeline(draft, opts)
+    if info.get("container") in ("jypack", "zip"):
+        ob = dict(tl.metadata.get("otio_bridge") or {})
+        ob.setdefault("source_archive", str(Path(path).resolve()))
+        tl.metadata["otio_bridge"] = ob
+    return tl
 
 
 def _timeline_summary(draft: dict) -> dict:

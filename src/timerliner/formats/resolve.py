@@ -176,6 +176,26 @@ def _timeline_names_from_mediapool(z: zipfile.ZipFile):
     return out
 
 
+def _sequence_fps_from_mediapool(z: zipfile.ZipFile) -> dict[str, float]:
+    """返回 {sequence_db_id: fps}（取自 Sm2Sequence/<FrameRate>）。"""
+    out: dict[str, float] = {}
+    for n in z.namelist():
+        if not n.lower().endswith("mpfolder.xml"):
+            continue
+        try:
+            raw = z.read(n).decode("utf-8", "replace")
+        except Exception:
+            continue
+        for m in re.finditer(r"<Sm2Sequence\b[^>]*\bDbId=\"([^\"]+)\"[^>]*>(.*?)</Sm2Sequence>", raw, re.S):
+            sid, body = m.group(1), m.group(2)
+            fr_m = re.search(r"<FrameRate>([^<]+)</FrameRate>", body)
+            if fr_m:
+                fps_val = _hex_double(fr_m.group(1))
+                if fps_val:
+                    out[sid] = fps_val
+    return out
+
+
 def read(path, opts: Options | None = None):
     opts = opts or Options()
     original = Path(path)
@@ -184,6 +204,7 @@ def read(path, opts: Options | None = None):
     seq_xml_bytes = None
     timeline_name = ""
     seq_names: list[str] = []
+    seq_fps_map: dict[str, float] = {}
     media_index: dict[str, list[Path]] | None = None
     dra_meta: dict | None = None
 
@@ -214,6 +235,7 @@ def read(path, opts: Options | None = None):
             chosen = seq_names[idx] if 0 <= idx < len(seq_names) else seq_names[0]
             seq_xml_bytes = z.read(chosen)
             names = _timeline_names_from_mediapool(z)
+            seq_fps_map = _sequence_fps_from_mediapool(z)
     else:
         seq_xml_bytes = p.read_bytes()
 
@@ -231,14 +253,17 @@ def read(path, opts: Options | None = None):
     if not timeline_name:
         timeline_name = f"Timeline {opts.timeline_index + 1}"
 
-    # 帧率：从第一个有 MediaFrameRate 的片段推断
+    # 帧率：显式 opts.fps > Sm2Sequence/<FrameRate> > 第一个片段的 MediaFrameRate > 30
     rate = fps_fraction(opts.fps) if opts.fps else None
-    for clip in root.iter():
-        if clip.tag in ("Sm2TiVideoClip", "Sm2TiAudioClip"):
-            r = _hex_double(_text(clip, "MediaFrameRate", ""))
-            if r:
-                rate = fps_fraction(r)
-                break
+    if rate is None and seq_id in seq_fps_map:
+        rate = fps_fraction(seq_fps_map[seq_id])
+    if rate is None:
+        for clip in root.iter():
+            if clip.tag in ("Sm2TiVideoClip", "Sm2TiAudioClip"):
+                r = _hex_double(_text(clip, "MediaFrameRate", ""))
+                if r:
+                    rate = fps_fraction(r)
+                    break
     if rate is None:
         rate = fps_fraction(30)
 
@@ -253,6 +278,25 @@ def read(path, opts: Options | None = None):
     if dra_meta is not None:
         timeline.metadata["resolve"]["dra"] = dra_meta
 
+    # 起点规整：Resolve 默认 01:00:00:00（如 90000 帧），写入 global_start_time 而非前导 Gap
+    starts = []
+    for sec_tag in ("VideoTrackVec", "AudioTrackVec", "SubtitleTrackVec"):
+        sec = root.find(sec_tag)
+        if sec is None:
+            continue
+        for elem in sec.findall("Element"):
+            tr = elem.find("Sm2TiTrack")
+            items_el = tr.find("Items") if tr is not None else None
+            if items_el is None:
+                continue
+            for it in items_el:
+                c = it[0] if len(it) else None
+                if c is not None and "Clip" in c.tag:
+                    starts.append(_int(c, "Start"))
+    origin = min(starts) if starts and min(starts) > 0 else 0
+    if origin > 0:
+        timeline.global_start_time = otio.opentime.RationalTime(origin, rate)
+
     def build_section(section_tag: str, kind: str):
         section = root.find(section_tag)
         if section is None:
@@ -264,7 +308,7 @@ def read(path, opts: Options | None = None):
                 continue
             track = new_track(_text(tr, "UserDefinedName", "") or f"{prefix}{track_index}", kind)
             items = []
-            cur = 0
+            cur = origin
             items_el = tr.find("Items")
             if items_el is not None:
                 for it in items_el:

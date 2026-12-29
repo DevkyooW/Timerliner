@@ -212,6 +212,9 @@ def read(path, opts: Options | None = None):
 
     timeline = otio.schema.Timeline(name=project_name or _attr(seq, "name", "") or "FCPXML Timeline")
     set_timeline_rate(timeline, rate)
+    tc_start = frames(_attr(seq, "tcStart"))
+    if tc_start > 0:
+        timeline.global_start_time = otio.opentime.RationalTime(tc_start, rate)
     timeline.metadata["fcpxml"] = {
         "version": _attr(root, "version", "") or "",
         "format": {"width": width, "height": height,
@@ -297,14 +300,18 @@ def read(path, opts: Options | None = None):
             if lane < 0:
                 audio_layers.setdefault(abs(lane), []).append((max(0, abs_start), item))
             else:
-                video_layers.setdefault(lane, []).append((max(0, abs_start), item))
+                item_kind = ((item.media_reference.metadata or {}).get("otio_bridge") or {}).get("media_kind")
+                if item_kind == "audio":
+                    audio_layers.setdefault(lane, []).append((max(0, abs_start), item))
+                else:
+                    video_layers.setdefault(lane, []).append((max(0, abs_start), item))
             collect_connected(ch, abs_start, item_start_of(ch, frames), depth + 1)
 
     def item_start_of(el, default):
         return frames(_attr(el, "start")) if _attr(el, "start") is not None else default
 
     spine = _first(seq, "spine")
-    cursor = 0
+    cursor = tc_start
     if spine is not None:
         for el in list(spine):
             tag = _local(el.tag)
@@ -313,15 +320,16 @@ def read(path, opts: Options | None = None):
             if tag not in ("asset-clip", "ref-clip", "clip", "title", "gap", "video", "audio"):
                 continue
             offset = frames(_attr(el, "offset")) if _attr(el, "offset") is not None else cursor
+            rel_offset = max(0, offset - tc_start)
             if offset > cursor:
-                video_layers[0].append((cursor, new_gap(offset - cursor, rate)))
+                video_layers[0].append((max(0, cursor - tc_start), new_gap(offset - cursor, rate)))
                 cursor = offset
             item, dur = item_from_element(el)
             if item is None:
                 continue
-            video_layers[0].append((max(0, offset), item))
+            video_layers[0].append((rel_offset, item))
             src_start = item_start_of(el, 0)
-            collect_connected(el, offset, src_start)
+            collect_connected(el, rel_offset, src_start)
             cursor = max(cursor, offset + max(dur, 0))
 
     # 序列级标记

@@ -49,7 +49,8 @@ def parse_otio_text(text: str):
 
 
 def read_otioz(path):
-    with zipfile.ZipFile(path) as z:
+    p = Path(path)
+    with zipfile.ZipFile(p) as z:
         names = z.namelist()
         if OTIOZ_CONTENT not in names:
             # 兼容少数大小写 / 子目录错误
@@ -60,7 +61,11 @@ def read_otioz(path):
         else:
             name = OTIOZ_CONTENT
         text = z.read(name).decode("utf-8-sig")
-    return _apply_jianying_speed(parse_otio_text(text))
+    tl = _apply_jianying_speed(parse_otio_text(text))
+    ob = dict(tl.metadata.get("otio_bridge") or {})
+    ob.setdefault("source_archive", str(p.resolve()))
+    tl.metadata["otio_bridge"] = ob
+    return tl
 
 
 def _apply_jianying_speed(timeline):
@@ -750,6 +755,7 @@ def write_otioz(timeline, path, opts: Options | None = None):
 
     doc = timeline
     media_files: dict[str, Path] = {}   # arcname -> 本地源文件（先收集，再改 target_url）
+    zip_media: dict[str, tuple[Path, str]] = {}  # arcname -> (源 ZIP, 包内条目名)
     approx_warnings: list[dict] = []
     if opts.copy_media or opts.jianying:
         doc = otio.adapters.read_from_string(dump_otio_json(timeline), "otio_json")
@@ -762,25 +768,52 @@ def write_otioz(timeline, path, opts: Options | None = None):
                 _symmetrize_native_transitions(doc, approx_warnings)
         if opts.copy_media:
             base = Path(opts.base_dir) if opts.base_dir else p.parent
+            src_archive_raw = ((timeline.metadata.get("otio_bridge") or {}).get("source_archive")
+                               if hasattr(timeline, "metadata") else None)
+            src_archive = Path(src_archive_raw) if src_archive_raw else None
+            src_zip_index: dict[str, str] = {}
+            src_zip_by_name: dict[str, str] = {}
+            if src_archive and src_archive.is_file() and zipfile.is_zipfile(src_archive):
+                try:
+                    with zipfile.ZipFile(src_archive) as sz:
+                        for zn in sz.namelist():
+                            if zn.endswith("/"):
+                                continue
+                            norm = zn.replace("\\", "/")
+                            src_zip_index[norm.lower()] = zn
+                            src_zip_by_name.setdefault(Path(norm).name.lower(), zn)
+                except Exception:  # noqa: BLE001
+                    src_archive = None
+            else:
+                src_archive = None
+
             used_arcs: set[str] = set()
             for item in _iter_clips(doc):
                 if not isinstance(item, otio.schema.Clip):
                     continue
                 url = clip_url(item)
                 src = _local_file(url, str(base))
-                if src is None or not src.is_file():
+                z_entry = None
+                if (src is None or not src.is_file()) and src_archive and url:
+                    norm_u = url.replace("\\", "/").lstrip("./")
+                    z_entry = src_zip_index.get(norm_u.lower()) or src_zip_by_name.get(basename(url).lower())
+                if (src is None or not src.is_file()) and not z_entry:
                     continue
                 # ZIP 条目名不能带反斜杠（Windows 解包会当目录）/ 非法字符：统一清洗
-                arc_name = sanitize_filename(src.name)
+                raw_name = src.name if (src is not None and src.is_file()) else Path(z_entry.replace("\\", "/")).name
+                arc_name = sanitize_filename(raw_name)
                 arc = f"media/{arc_name}"
-                if arc.lower() in used_arcs and media_files.get(arc) != src:
+                if arc.lower() in used_arcs and media_files.get(arc) != src and zip_media.get(arc) != (src_archive, z_entry):
                     stem, ext = Path(arc_name).stem, Path(arc_name).suffix
                     n = 1
                     while f"media/{stem}_{n}{ext}".lower() in used_arcs:
                         n += 1
                     arc = f"media/{stem}_{n}{ext}"
                 used_arcs.add(arc.lower())
-                media_files.setdefault(arc, src)
+                if src is not None and src.is_file():
+                    media_files.setdefault(arc, src)
+                elif z_entry and src_archive:
+                    zip_media.setdefault(arc, (src_archive, z_entry))
                 for ref in _clip_refs(item):
                     try:
                         if getattr(ref, "target_url", ""):
@@ -843,6 +876,17 @@ def write_otioz(timeline, path, opts: Options | None = None):
         z.writestr(OTIOZ_CONTENT, payload.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
         for arc, src in media_files.items():
             z.write(src, arc, compress_type=zipfile.ZIP_STORED)
+        if zip_media:
+            opened: dict[Path, zipfile.ZipFile] = {}
+            try:
+                for arc, (sz_path, inner_name) in zip_media.items():
+                    sz = opened.get(sz_path)
+                    if sz is None:
+                        sz = opened[sz_path] = zipfile.ZipFile(sz_path, "r")
+                    z.writestr(arc, sz.read(inner_name), compress_type=zipfile.ZIP_STORED)
+            finally:
+                for sz in opened.values():
+                    sz.close()
 
 
 def read(path, opts: Options | None = None):
